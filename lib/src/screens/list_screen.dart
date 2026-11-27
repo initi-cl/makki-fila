@@ -4,6 +4,7 @@ import '../api/models.dart';
 import '../app_state.dart';
 import '../orden.dart';
 import 'anotar_screen.dart';
+import '../texto.dart';
 
 /// La lista del día, para quien llega sin QR: los que se anotaron por el enlace general se
 /// buscan por nombre y se marcan a mano.
@@ -72,10 +73,10 @@ class _ListScreenState extends State<ListScreen> {
       // La cocina prepara los envases aparte: poder ver solo esos es media pantalla de trabajo.
       if (_filtro == FiltroLista.paraLlevar && !t.paraLlevar) return false;
       if (_busqueda.isEmpty) return true;
-      final q = _busqueda.toLowerCase();
-      return t.persona.toLowerCase().contains(q) ||
-          t.codigo.toLowerCase().contains(q) ||
-          (t.empresa?.toLowerCase().contains(q) ?? false);
+      // Sin tildes ni mayúsculas: «nicolas» encuentra a «Nicolás» (Nicolás, 27-11-2026).
+      return contieneSinTildes(t.persona, _busqueda) ||
+          contieneSinTildes(t.codigo, _busqueda) ||
+          contieneSinTildes(t.empresa, _busqueda);
     }).toList();
 
     final filas = ordenar(tickets, widget.estado.orden);
