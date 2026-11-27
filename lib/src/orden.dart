@@ -1,4 +1,5 @@
 import 'api/models.dart';
+import 'texto.dart';
 
 /// Cómo se ordena la lista del día en el mesón.
 enum OrdenLista {
@@ -86,15 +87,4 @@ List<Object> ordenar(List<Ticket> tickets, OrdenLista orden) {
 String _empresaDe(Ticket t) =>
     (t.empresa == null || t.empresa!.trim().isEmpty) ? 'Sin empresa' : t.empresa!.trim();
 
-const _conTilde = 'áàäâãéèëêíìïîóòöôõúùüûñç';
-const _sinTilde = 'aaaaaeeeeiiiiooooouuuunc';
-
-String _clave(String texto) {
-  final buf = StringBuffer();
-  for (final c in texto.toLowerCase().runes) {
-    final ch = String.fromCharCode(c);
-    final i = _conTilde.indexOf(ch);
-    buf.write(i >= 0 ? _sinTilde[i] : ch);
-  }
-  return buf.toString();
-}
+String _clave(String texto) => sinTildes(texto);
