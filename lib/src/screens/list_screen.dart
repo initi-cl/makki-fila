@@ -695,7 +695,7 @@ class _HojaOpciones extends StatelessWidget {
       );
 
   Widget _opcion(BuildContext context, int numero, OpcionMenu o) {
-    final actual = o.nombre == ticket.opcion;
+    final actual = ticket.opcionId != null ? o.id == ticket.opcionId : o.nombre == ticket.opcion;
     final quedan = quedanDe(o);
     return ListTile(
       enabled: !actual,

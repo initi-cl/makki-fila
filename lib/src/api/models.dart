@@ -65,6 +65,7 @@ class Ticket {
     required this.empresa,
     required this.acreditada,
     required this.opcion,
+    this.opcionId,
     required this.estado,
     required this.consumidoUtc,
     required this.comentario,
@@ -84,6 +85,10 @@ class Ticket {
   final bool acreditada;
 
   final String opcion;
+
+  /// El id de la opción (MenuItemId), que /today ya manda. Sirve para reconocer la opción actual al cambiarla aunque
+  /// haya dos con el mismo nombre. Puede faltar en un día guardado antes de esta versión: entonces se compara el nombre.
+  final String? opcionId;
   EstadoTicket estado;
   DateTime? consumidoUtc;
   final String? comentario;
@@ -112,6 +117,7 @@ class Ticket {
         empresa: j['clientName'] as String?,
         acreditada: j['selfManaged'] as bool? ?? false,
         opcion: j['optionName'] as String? ?? '',
+        opcionId: j['menuItemId'] as String?,
         estado: _estadoDesde(j['state'] as String?),
         creadoUtc: DateTime.tryParse(j['createdUtc'] as String? ?? '')?.toUtc(),
         consumidoUtc: j['consumedUtc'] == null
@@ -133,6 +139,7 @@ class Ticket {
         'clientName': empresa,
         'selfManaged': acreditada,
         'optionName': opcion,
+        'menuItemId': opcionId,
         'state': estado == EstadoTicket.noCancelado ? 'no_cancelado' : estado.name,
         'createdUtc': creadoUtc?.toIso8601String(),
         'consumedUtc': consumidoUtc?.toIso8601String(),
