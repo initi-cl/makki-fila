@@ -160,6 +160,44 @@ class ApiClient {
     };
   }
 
+  /// Cambia la opción de una reserva desde el mesón. [sobrecupo] la cambia aunque la opción
+  /// nueva esté llena, sumando una ración: se manda solo después de que el mesón lo confirme.
+  ///
+  /// Como anular, no se encola: el cupo vive en el servidor y un cambio aplicado a ciegas
+  /// puede quitarle a otro la última ración.
+  Future<RespuestaCambiar> cambiarOpcion(
+    String ticket,
+    String menuItemId, {
+    bool sobrecupo = false,
+    String? operador,
+  }) async {
+    final r = await http
+        .post(
+          _uri('/api/line/cambiar'),
+          headers: _cabeceras,
+          body: jsonEncode({
+            'ticket': ticket,
+            'menuItemId': menuItemId,
+            'sobrecupo': sobrecupo,
+            if (operador != null) 'operator': operador,
+          }),
+        )
+        .timeout(_tiempoLimite);
+
+    Map<String, dynamic>? j;
+    try {
+      j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      j = null;
+    }
+
+    if (r.statusCode != 200 || j == null) {
+      return RespuestaCambiar(ResultadoCambiar.error,
+          mensaje: j?['error'] as String? ?? 'No se pudo cambiar (${r.statusCode}).');
+    }
+    return RespuestaCambiar.desdeJson(j);
+  }
+
   /// Envía de una vez lo marcado sin señal, con la hora real de cada marca.
   ///
   /// Devuelve cuántas entraron y cuántas el servidor no pudo aplicar. Lo segundo importa: una

@@ -237,6 +237,42 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Cambia la opción de una reserva desde la lista del mesón.
+  ///
+  /// Exige señal, igual que anular: el cupo vive en el servidor y un cambio encolado podría
+  /// llegar cuando la persona ya pasó o cuando la opción ya se llenó. Con el Ok, el ticket se
+  /// reemplaza en la copia y las dos opciones tocadas toman el cupo que mandó el servidor.
+  Future<RespuestaCambiar> cambiarOpcion(Ticket ticket, String menuItemId,
+      {bool sobrecupo = false}) async {
+    if (!enrolado) return const RespuestaCambiar(ResultadoCambiar.sinConexion);
+    final credencial = ticket.token.isNotEmpty ? ticket.token : ticket.codigo;
+
+    final RespuestaCambiar r;
+    try {
+      r = await _api.cambiarOpcion(credencial, menuItemId,
+          sobrecupo: sobrecupo, operador: _operadorOEquipo);
+    } catch (_) {
+      return const RespuestaCambiar(ResultadoCambiar.sinConexion);
+    }
+
+    if (r.resultado == ResultadoCambiar.ok && r.ticket != null && dia != null) {
+      dia!.aplicarCambio(r.ticket!, r.opciones);
+      await _store.guardarDia(dia!);
+      notifyListeners();
+    }
+
+    // La copia estaba atrasada: se corrige en pantalla antes de que alguien lo intente de nuevo.
+    if (r.resultado == ResultadoCambiar.yaAnulada || r.resultado == ResultadoCambiar.yaServida) {
+      ticket.estado = r.resultado == ResultadoCambiar.yaAnulada
+          ? EstadoTicket.anulado
+          : EstadoTicket.servido;
+      if (dia != null) await _store.guardarDia(dia!);
+      notifyListeners();
+    }
+
+    return r;
+  }
+
   Future<RespuestaMarca> marcar(String lectura, {num? monto}) async {
     if (modo == ModoMeson.caja) {
       try {

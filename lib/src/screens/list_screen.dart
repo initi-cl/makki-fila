@@ -211,16 +211,29 @@ class _ListScreenState extends State<ListScreen> {
                           // un correo. Un botón de anular al lado del de marcar es un error
                           // de un centímetro con la fila esperando; el gesto hay que hacerlo
                           // a propósito, y encima pide confirmación.
+                          //
+                          // Hacia la izquierda se cambia la opción, con el mismo cuidado:
+                          // solo sobre quien todavía puede cambiar —vigente—, y abre la
+                          // lista de opciones antes de hacer nada.
                           if (t.estado == EstadoTicket.vigente ||
                               t.estado == EstadoTicket.noCancelado)
                             Dismissible(
-                              key: ValueKey('anular-${t.id}'),
-                              direction: DismissDirection.startToEnd,
+                              key: ValueKey('acciones-${t.id}'),
+                              direction: t.estado == EstadoTicket.vigente
+                                  ? DismissDirection.horizontal
+                                  : DismissDirection.startToEnd,
                               // Hay que arrastrar más de un tercio del ancho: un roce al
                               // desplazar la lista no alcanza.
-                              dismissThresholds: const {DismissDirection.startToEnd: 0.35},
+                              dismissThresholds: const {
+                                DismissDirection.startToEnd: 0.35,
+                                DismissDirection.endToStart: 0.35,
+                              },
                               background: const _FondoAnular(),
-                              confirmDismiss: (_) => _confirmarAnular(t),
+                              secondaryBackground: const _FondoCambiar(),
+                              confirmDismiss: (direccion) =>
+                                  direccion == DismissDirection.startToEnd
+                                      ? _confirmarAnular(t)
+                                      : _cambiarOpcion(t),
                               child: _Fila(
                                   ticket: t,
                                   onMarcar: () => _marcar(t),
@@ -290,6 +303,66 @@ class _ListScreenState extends State<ListScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(r.mensaje ?? mensaje),
       backgroundColor: r.resultado == ResultadoAnular.ok ? null : const Color(0xFFC0392B),
+    ));
+
+    setState(() {});
+    return false;
+  }
+
+  /// Cambia la opción de una reserva: elige en la hoja de opciones y lo manda.
+  ///
+  /// Si la opción nueva está llena y el servidor deja sobrecupo, la decisión es de quien
+  /// atiende la fila: se le pregunta y solo con su sí se reenvía sumando una ración.
+  ///
+  /// Devuelve false siempre, como anular: la fila se queda en su lugar con la opción nueva.
+  Future<bool> _cambiarOpcion(Ticket t) async {
+    final dia = widget.estado.dia;
+    if (dia == null || dia.opciones.isEmpty) return false;
+
+    final elegida = await showModalBottomSheet<OpcionMenu>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => _HojaOpciones(ticket: t, dia: dia),
+    );
+    if (elegida == null || !mounted) return false;
+
+    var r = await widget.estado.cambiarOpcion(t, elegida.id);
+    if (!mounted) return false;
+
+    if (r.resultado == ResultadoCambiar.sinCupo && r.sobrecupoPosible) {
+      final igual = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('No quedan de ${elegida.nombre}'),
+          content: Text('¿Cambiar igual en sobrecupo?\n\n'
+              '${t.persona} queda con ${elegida.nombre} y se suma una ración.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC2410C)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Cambiar igual'),
+            ),
+          ],
+        ),
+      );
+      if (igual != true || !mounted) return false;
+      r = await widget.estado.cambiarOpcion(t, elegida.id, sobrecupo: true);
+      if (!mounted) return false;
+    }
+
+    final nombre = r.opcionNueva ?? elegida.nombre;
+    final mensaje = switch (r.resultado) {
+      ResultadoCambiar.ok => r.sobrecupo ? 'Cambiado a $nombre (sobrecupo)' : 'Cambiado a $nombre',
+      ResultadoCambiar.sinConexion => 'Sin conexión: el cambio de opción necesita internet',
+      ResultadoCambiar.sinCupo => r.mensaje ?? 'No quedan de ${elegida.nombre}',
+      _ => r.mensaje ?? 'No se pudo cambiar la opción',
+    };
+
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(mensaje),
+      backgroundColor: r.resultado == ResultadoCambiar.ok ? null : const Color(0xFFC0392B),
     ));
 
     setState(() {});
@@ -568,4 +641,72 @@ class _FondoAnular extends StatelessWidget {
               style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
         ]),
       );
+}
+
+/// Lo que se ve al arrastrar la fila hacia la izquierda: cambiar la opción.
+class _FondoCambiar extends StatelessWidget {
+  const _FondoCambiar();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        color: const Color(0xFF372B62),
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('Cambiar opción',
+              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+          SizedBox(width: 10),
+          Icon(Icons.swap_horiz, color: Colors.white),
+        ]),
+      );
+}
+
+/// La hoja con las opciones del día, en el orden de la minuta y con lo que le queda a cada
+/// una. La que ya tiene la persona va marcada y no se puede elegir.
+class _HojaOpciones extends StatelessWidget {
+  const _HojaOpciones({required this.ticket, required this.dia});
+
+  final Ticket ticket;
+  final DiaDeTrabajo dia;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                child: Text('Cambiar opción de ${ticket.persona}',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('${ticket.codigoLegible} · hoy tiene ${ticket.opcion}',
+                    style: const TextStyle(color: Colors.black54)),
+              ),
+              for (var i = 0; i < dia.opciones.length; i++)
+                _opcion(context, i + 1, dia.opciones[i]),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      );
+
+  Widget _opcion(BuildContext context, int numero, OpcionMenu o) {
+    final actual = o.nombre == ticket.opcion;
+    final quedan = quedanDe(o);
+    return ListTile(
+      enabled: !actual,
+      selected: actual,
+      leading: _EtiquetaOpcion(numero: numero),
+      title: Text(o.nombre, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(actual ? 'Opción actual · quedan $quedan' : 'quedan $quedan',
+          style: TextStyle(
+              color: !actual && quedan == 0 ? const Color(0xFFC2410C) : null)),
+      trailing: actual ? const Icon(Icons.check_circle) : const Icon(Icons.chevron_right),
+      onTap: actual ? null : () => Navigator.pop(context, o),
+    );
+  }
 }
