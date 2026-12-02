@@ -65,6 +65,7 @@ class Ticket {
     required this.empresa,
     required this.acreditada,
     required this.opcion,
+    this.opcionId,
     required this.estado,
     required this.consumidoUtc,
     required this.comentario,
@@ -84,6 +85,10 @@ class Ticket {
   final bool acreditada;
 
   final String opcion;
+
+  /// El id de la opción (MenuItemId), que /today ya manda. Sirve para reconocer la opción actual al cambiarla aunque
+  /// haya dos con el mismo nombre. Puede faltar en un día guardado antes de esta versión: entonces se compara el nombre.
+  final String? opcionId;
   EstadoTicket estado;
   DateTime? consumidoUtc;
   final String? comentario;
@@ -112,6 +117,7 @@ class Ticket {
         empresa: j['clientName'] as String?,
         acreditada: j['selfManaged'] as bool? ?? false,
         opcion: j['optionName'] as String? ?? '',
+        opcionId: j['menuItemId'] as String?,
         estado: _estadoDesde(j['state'] as String?),
         creadoUtc: DateTime.tryParse(j['createdUtc'] as String? ?? '')?.toUtc(),
         consumidoUtc: j['consumedUtc'] == null
@@ -133,6 +139,7 @@ class Ticket {
         'clientName': empresa,
         'selfManaged': acreditada,
         'optionName': opcion,
+        'menuItemId': opcionId,
         'state': estado == EstadoTicket.noCancelado ? 'no_cancelado' : estado.name,
         'createdUtc': creadoUtc?.toIso8601String(),
         'consumedUtc': consumidoUtc?.toIso8601String(),
@@ -189,6 +196,96 @@ class RespuestaAnotar {
   final String? mensaje;
 }
 
+/// Cómo terminó un cambio de opción pedido desde el mesón.
+enum ResultadoCambiar {
+  ok,
+  /// La opción nueva está llena. Si [RespuestaCambiar.sobrecupoPosible], el mesón puede
+  /// cambiar igual sumando una ración; si no —el cupo lo pone Bsale—, no hay sobrecupo.
+  sinCupo,
+  /// No es de hoy ni de este casino.
+  noEncontrada,
+  yaAnulada,
+  /// Ya pasó por la fila: el plato salió, ya no se cambia.
+  yaServida,
+  /// Se cobró en la caja: el cambio se hace allá.
+  cobrada,
+  diaCerrado,
+  /// La opción elegida es de otra minuta.
+  otraMinuta,
+  /// Ya tenía esa opción.
+  mismaOpcion,
+  error,
+  sinConexion,
+}
+
+/// Lo que responde el servidor al cambiar de opción.
+///
+/// En Ok trae el ticket con la forma de /today y las dos opciones tocadas —la que deja y la
+/// nueva— con su cupo y reservados al día, para corregir la copia sin bajar el día entero.
+class RespuestaCambiar {
+  const RespuestaCambiar(
+    this.resultado, {
+    this.mensaje,
+    this.sobrecupoPosible = false,
+    this.sobrecupo = false,
+    this.ticket,
+    this.opciones = const [],
+    this.opcionNueva,
+  });
+
+  final ResultadoCambiar resultado;
+  final String? mensaje;
+
+  /// Sin cupo, pero el mesón puede cambiar igual en sobrecupo.
+  final bool sobrecupoPosible;
+
+  /// El cambio quedó en sobrecupo.
+  final bool sobrecupo;
+  final Ticket? ticket;
+  final List<OpcionMenu> opciones;
+
+  /// Nombre de la opción a la que quedó cambiado.
+  final String? opcionNueva;
+
+  factory RespuestaCambiar.desdeJson(Map<String, dynamic> j) {
+    final estado = j['status'] as String?;
+    final mensaje = (j['mensaje'] ?? j['error']) as String?;
+    if (estado == 'Ok') {
+      final t = j['ticket'] == null ? null : Ticket.desdeJson(j['ticket'] as Map<String, dynamic>);
+      final opcion = j['opcion'] as Map<String, dynamic>?;
+      return RespuestaCambiar(
+        ResultadoCambiar.ok,
+        mensaje: mensaje,
+        sobrecupo: j['sobrecupo'] as bool? ?? false,
+        ticket: t,
+        opciones: ((j['opciones'] as List?) ?? [])
+            .map((o) => OpcionMenu.desdeJson(o as Map<String, dynamic>))
+            .toList(),
+        opcionNueva: opcion?['nombre'] as String? ?? t?.opcion,
+      );
+    }
+    return RespuestaCambiar(
+      switch (estado) {
+        'SinCupo' => ResultadoCambiar.sinCupo,
+        'NotFound' => ResultadoCambiar.noEncontrada,
+        'Cancelled' => ResultadoCambiar.yaAnulada,
+        'AlreadyConsumed' => ResultadoCambiar.yaServida,
+        'Cobrada' => ResultadoCambiar.cobrada,
+        'MenuClosed' => ResultadoCambiar.diaCerrado,
+        'OtraMinuta' => ResultadoCambiar.otraMinuta,
+        'MismaOpcion' => ResultadoCambiar.mismaOpcion,
+        _ => ResultadoCambiar.error,
+      },
+      mensaje: mensaje,
+      sobrecupoPosible: j['sobrecupoPosible'] as bool? ?? false,
+    );
+  }
+}
+
+/// Cuántas raciones le quedan a una opción. Nunca negativo: con sobrecupo los reservados
+/// pasan el cupo, y «quedan -2» en el mesón no le dice nada a nadie.
+int quedanDe(OpcionMenu o) => o.cupo - o.tomados < 0 ? 0 : o.cupo - o.tomados;
+
 /// En Makki los platos se nombran por su número: «hoy la 1 es cazuela». El número es la
 /// POSICIÓN en la minuta —la que fijó el administrador— y no un dato aparte, para que no
 /// existan dos «opción 2» ni una lista que salte de la 1 a la 3.
@@ -240,6 +337,28 @@ class DiaDeTrabajo {
 
   /// Cuándo se bajó esta copia: la app avisa si está vieja.
   final DateTime bajadoUtc;
+
+  /// Aplica un cambio de opción confirmado por el servidor: el ticket se reemplaza en su
+  /// lugar —así no salta de posición en la lista— y las opciones tocadas toman el cupo y los
+  /// reservados que mandó el servidor, sin perder el orden de la minuta.
+  void aplicarCambio(Ticket nuevo, List<OpcionMenu> tocadas) {
+    final i = tickets.indexWhere((t) => t.id == nuevo.id);
+    if (i >= 0) {
+      tickets[i] = nuevo;
+    } else {
+      tickets.add(nuevo);
+    }
+    for (final o in tocadas) {
+      final j = opciones.indexWhere((x) => x.id == o.id);
+      if (j < 0) continue;
+      opciones[j] = OpcionMenu(
+        id: o.id,
+        nombre: o.nombre.isNotEmpty ? o.nombre : opciones[j].nombre,
+        cupo: o.cupo,
+        tomados: o.tomados,
+      );
+    }
+  }
 
   int get emitidos => tickets.where((t) => t.estado != EstadoTicket.anulado).length;
   int get servidos => tickets.where((t) => t.estado == EstadoTicket.servido).length;
