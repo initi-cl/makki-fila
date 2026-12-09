@@ -478,4 +478,10 @@ enum ResultadoMarca {
   /// o de alguien que se anotó después de la última descarga. No es un problema de red.
   fueraDeLaCopia,
   sinConexion,
+  /// QR rotativo fuera de su ventana de 30 s: un pantallazo, o el celular con la hora muy corrida.
+  qrVencido,
+  /// QR rotativo con cifras que no calzan, o de un ticket o empresa que no corresponde.
+  qrNoValido,
+  /// Se leyó el QR fijo (o el código) de un ticket cuya empresa usa QR rotativo.
+  qrFijoNoAdmitido,
 }

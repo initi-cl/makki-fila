@@ -298,6 +298,9 @@ class _Veredicto extends StatelessWidget {
       ResultadoMarca.soloParaAlmuerzo => (_rojo, Icons.no_food, 'Sirve solo para el almuerzo'),
       ResultadoMarca.vencido => (_rojo, Icons.event_busy, 'Ticket vencido'),
       ResultadoMarca.noExiste => (_rojo, Icons.help, 'Ticket desconocido'),
+      ResultadoMarca.qrVencido => (_rojo, Icons.timer_off, 'QR vencido'),
+      ResultadoMarca.qrNoValido => (_rojo, Icons.gpp_bad, 'QR no válido'),
+      ResultadoMarca.qrFijoNoAdmitido => (_rojo, Icons.qr_code_2, 'Tiene que mostrar el QR que cambia'),
     };
 
     return Container(
@@ -411,6 +414,14 @@ class _Veredicto extends StatelessWidget {
                   'los ${pesos(saldo)} de diferencia no se devuelven.'
             else if (!enCaja)
               'Es un ticket acumulado, no una inscripción del día: no trae plato elegido.',
+          ],
+        ResultadoMarca.qrVencido => [
+            'Que lo vuelva a mostrar desde casino.makki.cl: el QR cambia cada 30 segundos y un '
+                'pantallazo deja de servir.'
+          ],
+        ResultadoMarca.qrFijoNoAdmitido => [
+            'Su empresa usa el QR que cambia cada 30 segundos: que lo muestre desde casino.makki.cl, '
+                'no un pantallazo ni el código.'
           ],
         ResultadoMarca.fueraDeLaCopia => [
             'La copia es de las ${horaCopia ?? '—'}. Si la persona se anotó después, '
