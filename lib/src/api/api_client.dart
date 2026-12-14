@@ -257,6 +257,7 @@ class ApiClient {
         'QrVencido' => ResultadoMarca.qrVencido,
         'QrNoValido' => ResultadoMarca.qrNoValido,
         'QrFijoNoAdmitido' => ResultadoMarca.qrFijoNoAdmitido,
+        'SoloPorQr' => ResultadoMarca.soloPorQr,
         _ => ResultadoMarca.noExiste,
       };
 }

@@ -305,6 +305,7 @@ class VeredictoDeMarca extends StatelessWidget {
       ResultadoMarca.qrVencido => (_rojo, Icons.timer_off, 'QR vencido'),
       ResultadoMarca.qrNoValido => (_rojo, Icons.gpp_bad, 'QR no válido'),
       ResultadoMarca.qrFijoNoAdmitido => (_rojo, Icons.qr_code_2, 'Tiene que mostrar el QR que cambia'),
+      ResultadoMarca.soloPorQr => (_rojo, Icons.qr_code_scanner, 'Escanee el QR del ticket'),
     };
 
     return Container(
@@ -473,6 +474,10 @@ class VeredictoDeMarca extends StatelessWidget {
         ResultadoMarca.qrFijoNoAdmitido => [
             'Su empresa usa el QR que cambia cada 30 segundos: que lo muestre desde casino.makki.cl, '
                 'no un pantallazo ni el código.'
+          ],
+        ResultadoMarca.soloPorQr => [
+            'El ticket de su empresa entra solo escaneando su QR con el lector, no tecleando el código. '
+                'No se cobró nada.'
           ],
         ResultadoMarca.fueraDeLaCopia => [
             'La copia es de las ${horaCopia ?? '—'}. Si la persona se anotó después, '

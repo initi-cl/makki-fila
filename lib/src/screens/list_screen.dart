@@ -446,6 +446,7 @@ class _ListScreenState extends State<ListScreen> {
           '${t.persona} tiene almuerzo reservado con ese ticket',
         ResultadoMarca.sinTicket => '${t.persona} está anotado pero sin ticket',
         ResultadoMarca.vencido => 'Ese ticket está vencido',
+        ResultadoMarca.soloPorQr => 'Ese ticket entra solo escaneando su QR',
         _ => 'No se pudo marcar',
       }),
     ));

@@ -506,4 +506,6 @@ enum ResultadoMarca {
   qrNoValido,
   /// Se leyó el QR fijo (o el código) de un ticket cuya empresa usa QR rotativo.
   qrFijoNoAdmitido,
+  /// Se tecleó el código de un ticket cuya empresa pide que en la caja entre solo escaneando su QR. No se gastó nada.
+  soloPorQr,
 }

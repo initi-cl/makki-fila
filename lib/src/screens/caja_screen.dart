@@ -119,6 +119,7 @@ class _UltimoCobro extends StatelessWidget {
       ResultadoMarca.soloParaAlmuerzo => 'Ese vale sirve solo para el almuerzo',
       ResultadoMarca.valeReservado => 'Ese vale tiene almuerzo reservado',
       ResultadoMarca.vencido => 'Ese vale estaba vencido',
+      ResultadoMarca.soloPorQr => 'No se cobró: ese ticket entra solo escaneando su QR',
       ResultadoMarca.desactivado => 'Su empresa lo tiene desactivado',
       ResultadoMarca.sinConexion => 'Sin conexión: no se cobró nada',
       _ => 'No se cobró: ticket desconocido',
