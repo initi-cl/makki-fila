@@ -142,6 +142,8 @@ void main() {
       final r = await estado.marcar(qr);
       expect(r.resultado, ResultadoMarca.ok);
       expect(r.persona, 'Ana Pérez');
+      // Sin reserva ligada no hay plato que mostrar: la pantalla dice «Sin reserva».
+      expect(r.opcionElegida, isNull);
       expect(estado.pendientes, 1);
       expect(estado.cola.single.ticket, qr);
 
@@ -161,6 +163,9 @@ void main() {
       final r = await estado.marcar(qrDe(ahora));
       expect(r.resultado, ResultadoMarca.ok);
       expect(r.ticket!.id, 'b1');
+      // Sin señal, el nombre y la opción salen de la copia del día.
+      expect(r.nombre, 'Ana Pérez');
+      expect(r.opcionElegida, 'Cazuela');
       expect(estado.dia!.tickets.single.estado, EstadoTicket.servido);
       estado.dispose();
     });

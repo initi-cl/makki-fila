@@ -424,13 +424,19 @@ class MarcaPendiente {
 /// servidor manda aparte el nombre de quien lo presentó y la plata. Por eso esto no puede ser
 /// solo un [Ticket].
 class RespuestaMarca {
-  const RespuestaMarca(this.resultado, {this.ticket, this.persona, this.monto, this.valor});
+  const RespuestaMarca(this.resultado,
+      {this.ticket, this.persona, this.opcion, this.monto, this.valor});
 
   final ResultadoMarca resultado;
   final Ticket? ticket;
 
   /// De quién es el ticket, cuando no hay inscripción de dónde sacar el nombre.
   final String? persona;
+
+  /// El plato que eligió en su reserva, tal como lo manda el servidor desde el 14-12-2026 (`opcion`). Un
+  /// servidor anterior no lo manda: entonces sale de la reserva ([ticket]), la de la respuesta o la de la
+  /// copia del día.
+  final String? opcion;
 
   /// Lo efectivamente cobrado.
   final num? monto;
@@ -441,16 +447,32 @@ class RespuestaMarca {
   /// Nombre a mostrar, venga de donde venga.
   String? get nombre => persona?.isNotEmpty == true ? persona : ticket?.persona;
 
+  /// Opción elegida a mostrar: la que mandó el servidor o, si falta, la de la reserva. Nulo = sin reserva.
+  String? get opcionElegida {
+    if (opcion?.trim().isNotEmpty == true) return opcion!.trim();
+    final deLaReserva = ticket?.opcion.trim();
+    return deLaReserva?.isNotEmpty == true ? deLaReserva : null;
+  }
+
+  /// La misma respuesta con la reserva de la copia del día, cuando el servidor no mandó la suya.
+  RespuestaMarca conReserva(Ticket? reserva) => RespuestaMarca(resultado,
+      ticket: ticket ?? reserva, persona: persona, opcion: opcion, monto: monto, valor: valor);
+
+  /// Tolerante: un servidor anterior no manda `persona` ni `opcion`, y un tipo inesperado se ignora en
+  /// vez de botar la lectura.
   factory RespuestaMarca.desdeJson(
           Map<String, dynamic> j, ResultadoMarca resultado, Ticket? ticket) =>
       RespuestaMarca(
         resultado,
         ticket: ticket,
-        persona: j['persona'] as String?,
-        monto: j['monto'] as num?,
-        valor: j['valor'] as num?,
+        persona: _textoONulo(j['persona']),
+        opcion: _textoONulo(j['opcion']),
+        monto: j['monto'] is num ? j['monto'] as num : null,
+        valor: j['valor'] is num ? j['valor'] as num : null,
       );
 }
+
+String? _textoONulo(Object? v) => v is String && v.trim().isNotEmpty ? v : null;
 
 /// Resultado de marcar un ticket, ya interpretado para mostrarlo en pantalla.
 enum ResultadoMarca {

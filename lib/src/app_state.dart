@@ -336,9 +336,8 @@ class AppState extends ChangeNotifier {
         await _store.guardarDia(dia!);
       }
       notifyListeners();
-      if (r.ticket != null || local == null) return r;
-      return RespuestaMarca(r.resultado,
-          ticket: local, persona: r.persona, monto: r.monto, valor: r.valor);
+      // Si el servidor no mandó la reserva, se muestra la de la copia del día (nombre y opción).
+      return r.conReserva(local);
     } catch (_) {
       // El QR rotativo se valida acá, con la clave del día que se bajó (#320).
       final rotativa = QrRotativo.leer(lectura);

@@ -91,7 +91,7 @@ class ApiClient {
     if (r.statusCode != 200) throw Exception('Error del servidor (${r.statusCode}).');
 
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
-    final t = j['ticket'] == null ? null : Ticket.desdeJson(j['ticket'] as Map<String, dynamic>);
+    final t = j['ticket'] is Map<String, dynamic> ? Ticket.desdeJson(j['ticket'] as Map<String, dynamic>) : null;
     return RespuestaMarca.desdeJson(j, _interpretar(j['status'] as String?), t);
   }
 
