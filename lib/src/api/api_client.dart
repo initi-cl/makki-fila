@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../qr_rotativo.dart';
 import 'models.dart';
 
 /// Cliente de la API de la fila. Toda petición va con el token del dispositivo: acá no hay
@@ -57,6 +58,16 @@ class ApiClient {
     return DiaDeTrabajo.desdeJson(jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>);
   }
 
+  /// Las claves de HOY del QR rotativo de las empresas de este local, para validar sin señal (#320).
+  /// Null si el servidor todavía no lo tiene (404): la app sigue como antes.
+  Future<ClavesDelDia?> clavesDelDia() async {
+    final r = await http.get(_uri('/api/line/claves-del-dia'), headers: _cabeceras).timeout(_tiempoLimite);
+    if (r.statusCode == 404) return null;
+    if (r.statusCode != 200) throw Exception('No se pudieron bajar las claves del día (${r.statusCode}).');
+    return ClavesDelDia.desdeServidor(
+        jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>, DateTime.now().toUtc());
+  }
+
   /// Marca un ticket. [enCaja] cambia lo que el servidor registra: en la caja el ticket se
   /// gasta en otros productos, no en el almuerzo, y el informe del mes tiene que separarlos.
   /// [monto] es el total de la compra; si supera el valor del ticket, el servidor cobra solo
@@ -80,7 +91,7 @@ class ApiClient {
     if (r.statusCode != 200) throw Exception('Error del servidor (${r.statusCode}).');
 
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
-    final t = j['ticket'] == null ? null : Ticket.desdeJson(j['ticket'] as Map<String, dynamic>);
+    final t = j['ticket'] is Map<String, dynamic> ? Ticket.desdeJson(j['ticket'] as Map<String, dynamic>) : null;
     return RespuestaMarca.desdeJson(j, _interpretar(j['status'] as String?), t);
   }
 
@@ -243,6 +254,9 @@ class ApiClient {
         'SinTicket' => ResultadoMarca.sinTicket,
         'SoloParaAlmuerzo' => ResultadoMarca.soloParaAlmuerzo,
         'Vencido' => ResultadoMarca.vencido,
+        'QrVencido' => ResultadoMarca.qrVencido,
+        'QrNoValido' => ResultadoMarca.qrNoValido,
+        'QrFijoNoAdmitido' => ResultadoMarca.qrFijoNoAdmitido,
         _ => ResultadoMarca.noExiste,
       };
 }

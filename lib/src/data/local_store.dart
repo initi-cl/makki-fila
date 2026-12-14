@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/models.dart';
+import '../qr_rotativo.dart';
 
 /// Lo que la app guarda en el equipo: el token, la copia del día y la cola de marcas que
 /// todavía no llegan al servidor. Es deliberadamente simple —preferencias con JSON— porque
@@ -17,6 +18,7 @@ class LocalStore {
   static const _kOrden = 'ordenLista';
   static const _kResolucion = 'resolucionCamara';
   static const _kFrontal = 'camaraFrontal';
+  static const _kClaves = 'clavesDelDia';
 
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
@@ -54,7 +56,25 @@ class LocalStore {
     await p.remove(_kToken);
     await p.remove(_kDia);
     await p.remove(_kCola);
+    await p.remove(_kClaves);
   }
+
+  /// Las claves del día del QR rotativo (#320). Solo las de hoy: las de otro día se descartan al
+  /// leerlas, para que en la tablet no queden secretos de días pasados.
+  Future<ClavesDelDia?> claves(String hoy) async {
+    final p = await _prefs;
+    final texto = p.getString(_kClaves);
+    if (texto == null) return null;
+    try {
+      final c = ClavesDelDia.desdeJson(jsonDecode(texto) as Map<String, dynamic>);
+      if (c.fecha == hoy) return c;
+    } catch (_) {}
+    await p.remove(_kClaves);
+    return null;
+  }
+
+  Future<void> guardarClaves(ClavesDelDia c) async =>
+      (await _prefs).setString(_kClaves, jsonEncode(c.aJson()));
 
   Future<DiaDeTrabajo?> diaGuardado() async {
     final texto = (await _prefs).getString(_kDia);

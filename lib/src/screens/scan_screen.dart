@@ -218,7 +218,7 @@ class _ScanScreenState extends State<ScanScreen> {
               // Solo cierra al tocar en la caja; en la fila la pantalla se va sola y un toque
               // accidental no debe adelantar al siguiente comensal.
               onTap: _enCaja ? () => Navigator.of(context).pop(_respuesta) : null,
-              child: _Veredicto(
+              child: VeredictoDeMarca(
                 respuesta: _respuesta!,
                 enCaja: _enCaja,
                 montoPedido: widget.monto,
@@ -247,8 +247,12 @@ class _ScanScreenState extends State<ScanScreen> {
 }
 
 /// La respuesta grande: color, título y a quién pertenece el ticket.
-class _Veredicto extends StatelessWidget {
-  const _Veredicto({
+///
+/// En la fila, cuando el ticket pasa o ya se había servido, el nombre y la opción elegida van en
+/// grande, para leerlos a uno o dos metros de la tablet sin acercarse (Nicolás, 14-12-2026).
+class VeredictoDeMarca extends StatelessWidget {
+  const VeredictoDeMarca({
+    super.key,
     required this.respuesta,
     required this.enCaja,
     this.montoPedido,
@@ -298,6 +302,9 @@ class _Veredicto extends StatelessWidget {
       ResultadoMarca.soloParaAlmuerzo => (_rojo, Icons.no_food, 'Sirve solo para el almuerzo'),
       ResultadoMarca.vencido => (_rojo, Icons.event_busy, 'Ticket vencido'),
       ResultadoMarca.noExiste => (_rojo, Icons.help, 'Ticket desconocido'),
+      ResultadoMarca.qrVencido => (_rojo, Icons.timer_off, 'QR vencido'),
+      ResultadoMarca.qrNoValido => (_rojo, Icons.gpp_bad, 'QR no válido'),
+      ResultadoMarca.qrFijoNoAdmitido => (_rojo, Icons.qr_code_2, 'Tiene que mostrar el QR que cambia'),
     };
 
     return Container(
@@ -336,7 +343,8 @@ class _Veredicto extends StatelessWidget {
                             color: color, fontSize: 24, fontWeight: FontWeight.w800)),
                   ),
                 ),
-              if (respuesta.nombre case final nombre? when nombre.isNotEmpty) ...[
+              if (_enGrande) ..._nombreYOpcion(color)
+              else if (respuesta.nombre case final nombre? when nombre.isNotEmpty) ...[
                 const SizedBox(height: 18),
                 Text(nombre,
                     textAlign: TextAlign.center,
@@ -344,7 +352,7 @@ class _Veredicto extends StatelessWidget {
               ],
               if (ticket != null) ...[
                 Text(
-                  [ticket.empresa, ticket.opcion]
+                  [ticket.empresa, if (!_enGrande) ticket.opcion]
                       .where((t) => t != null && t.isNotEmpty)
                       .join(' · '),
                   textAlign: TextAlign.center,
@@ -381,6 +389,52 @@ class _Veredicto extends StatelessWidget {
     );
   }
 
+  /// En la fila, lo que se sirve (o ya se sirvió) se muestra con nombre y opción en grande.
+  bool get _enGrande =>
+      !enCaja &&
+      switch (respuesta.resultado) {
+        ResultadoMarca.ok || ResultadoMarca.yaConsumido || ResultadoMarca.valeCobrado => true,
+        _ => false,
+      };
+
+  /// Nombre y opción elegida, legibles a uno o dos metros. Sin opción es un ticket sin reserva: se
+  /// dice tal cual, para que el mesón no busque un plato que nadie eligió.
+  List<Widget> _nombreYOpcion(Color fondo) {
+    final nombre = respuesta.nombre;
+    final opcion = respuesta.opcionElegida;
+    return [
+      if (nombre != null && nombre.isNotEmpty) ...[
+        const SizedBox(height: 20),
+        Text(nombre,
+            key: const ValueKey('veredicto.nombre'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                color: Colors.white, fontSize: 46, fontWeight: FontWeight.w800, height: 1.1)),
+      ],
+      const SizedBox(height: 16),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(opcion ?? 'Sin reserva',
+            key: const ValueKey('veredicto.opcion'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: fondo,
+                fontSize: opcion == null ? 30 : 40,
+                fontWeight: FontWeight.w800,
+                height: 1.1)),
+      ),
+      const SizedBox(height: 14),
+    ];
+  }
+
   /// Lo que hay que hacer, en una frase. Nada de explicar el sistema: en el mesón se lee de
   /// pie y con gente esperando.
   List<String> _explicacion() => switch (respuesta.resultado) {
@@ -411,6 +465,14 @@ class _Veredicto extends StatelessWidget {
                   'los ${pesos(saldo)} de diferencia no se devuelven.'
             else if (!enCaja)
               'Es un ticket acumulado, no una inscripción del día: no trae plato elegido.',
+          ],
+        ResultadoMarca.qrVencido => [
+            'Que lo vuelva a mostrar desde casino.makki.cl: el QR cambia cada 30 segundos y un '
+                'pantallazo deja de servir.'
+          ],
+        ResultadoMarca.qrFijoNoAdmitido => [
+            'Su empresa usa el QR que cambia cada 30 segundos: que lo muestre desde casino.makki.cl, '
+                'no un pantallazo ni el código.'
           ],
         ResultadoMarca.fueraDeLaCopia => [
             'La copia es de las ${horaCopia ?? '—'}. Si la persona se anotó después, '

@@ -7,6 +7,7 @@ import 'api/api_client.dart';
 import 'api/models.dart';
 import 'data/local_store.dart';
 import 'orden.dart';
+import 'qr_rotativo.dart';
 
 /// Resoluciones que se le pueden pedir a la cámara.
 ///
@@ -37,7 +38,21 @@ enum ModoMeson { fila, caja }
 /// Estado de la app. Manda la copia local: se marca contra ella y el servidor se entera
 /// después. Así la fila nunca se detiene porque el wifi del casino se cayó.
 class AppState extends ChangeNotifier {
-  AppState(this._store);
+  AppState(this._store, {DateTime Function()? reloj}) : _reloj = reloj ?? DateTime.now;
+
+  final DateTime Function() _reloj;
+
+  /// Las claves de hoy del QR rotativo (#320): con ellas se valida sin señal.
+  ClavesDelDia? claves;
+
+  /// La hora de ahora corregida con la del servidor: el reloj de la tablet puede estar corrido.
+  DateTime get _ahoraUtc => _reloj().toUtc().add(claves?.desfase ?? Duration.zero);
+
+  /// El día de Chile de la tablet, `yyyy-MM-dd`.
+  String get _hoy {
+    final l = _reloj().add(claves?.desfase ?? Duration.zero);
+    return '${l.year.toString().padLeft(4, '0')}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
+  }
 
   final LocalStore _store;
 
@@ -76,6 +91,7 @@ class AppState extends ChangeNotifier {
     camaraFrontal = await _store.camaraFrontal();
     cola = await _store.cola();
     dia = await _store.diaGuardado();
+    claves = await _store.claves(_hoy);
     notifyListeners();
 
     if (enrolado) {
@@ -189,11 +205,25 @@ class AppState extends ChangeNotifier {
       dia = bajado;
       await _store.guardarDia(bajado);
       error = null;
+      await _bajarClaves();
     } catch (e) {
       if (!silencioso) error = _mensaje(e);
     } finally {
       cargando = false;
       notifyListeners();
+    }
+  }
+
+  /// Baja las claves de hoy del QR rotativo. Si falla, se queda con las que tenía (si son de hoy):
+  /// no tenerlas solo importa sin señal, y ahí no se pueden bajar igual.
+  Future<void> _bajarClaves() async {
+    try {
+      final nuevas = await _api.clavesDelDia();
+      if (nuevas == null) return;
+      claves = nuevas.conUsadosDe(claves);
+      await _store.guardarClaves(claves!);
+    } catch (_) {
+      if (claves != null && claves!.fecha != _hoy) claves = null;
     }
   }
 
@@ -295,16 +325,24 @@ class AppState extends ChangeNotifier {
 
     try {
       final r = await _api.marcar(lectura, _operadorOEquipo);
+      // Un QR rotativo que el servidor ya dio por usado queda anotado: si después se cae la red, la
+      // tablet no lo vuelve a servir.
+      if (r.resultado == ResultadoMarca.ok || r.resultado == ResultadoMarca.yaConsumido) {
+        await _anotarUsado(lectura);
+      }
       if (r.resultado == ResultadoMarca.ok && local != null) {
         local.estado = EstadoTicket.servido;
         local.consumidoUtc = r.ticket?.consumidoUtc ?? DateTime.now().toUtc();
         await _store.guardarDia(dia!);
       }
       notifyListeners();
-      if (r.ticket != null || local == null) return r;
-      return RespuestaMarca(r.resultado,
-          ticket: local, persona: r.persona, monto: r.monto, valor: r.valor);
+      // Si el servidor no mandó la reserva, se muestra la de la copia del día (nombre y opción).
+      return r.conReserva(local);
     } catch (_) {
+      // El QR rotativo se valida acá, con la clave del día que se bajó (#320).
+      final rotativa = QrRotativo.leer(lectura);
+      if (rotativa != null) return _marcarRotativoSinSenal(lectura, rotativa, local);
+
       // Sin señal: se marca localmente y se encola. La hora que queda es esta, la real.
       if (local == null) {
         // Se distingue el caso: si hay copia del día bajada, el problema no es la red —
@@ -329,6 +367,62 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return RespuestaMarca(ResultadoMarca.ok, ticket: local);
     }
+  }
+
+  /// Un QR rotativo sin señal. Se busca el ticket en las claves del día, se arma su secreto con la clave
+  /// de su empresa y se valida con la hora corregida de la tablet (±1 paso). Si está bien, se sirve y
+  /// la marca se encola con el texto tal cual se leyó y la hora de la lectura: al sincronizar, el
+  /// servidor lo vuelve a juzgar con esa hora, y si otro equipo lo cobró primero queda registrado
+  /// como doble cobro (gana el primero).
+  Future<RespuestaMarca> _marcarRotativoSinSenal(
+      String lectura, LecturaRotativa rotativa, Ticket? local) async {
+    final c = claves;
+    if (c == null || c.fecha != _hoy) {
+      return RespuestaMarca(dia == null ? ResultadoMarca.sinConexion : ResultadoMarca.fueraDeLaCopia);
+    }
+    final t = c.ticket(rotativa.codigo);
+    if (t == null) return const RespuestaMarca(ResultadoMarca.fueraDeLaCopia);
+    final clave = c.claveDe(t.empresaId);
+    if (clave == null) return RespuestaMarca(ResultadoMarca.qrNoValido, persona: t.persona);
+
+    final ahora = _ahoraUtc;
+    final secreto = QrRotativo.secretoDelTicket(clave, t.valeId, t.dinerId);
+    switch (QrRotativo.validar(rotativa, secreto, ahora, ventana: c.ventana)) {
+      case Veredicto.vencido:
+        return RespuestaMarca(ResultadoMarca.qrVencido, ticket: local, persona: t.persona);
+      case Veredicto.noValido:
+        return RespuestaMarca(ResultadoMarca.qrNoValido, persona: t.persona);
+      case Veredicto.valido:
+        break;
+    }
+
+    if (c.usados.contains(t.valeId)) {
+      return RespuestaMarca(ResultadoMarca.yaConsumido, ticket: local, persona: t.persona);
+    }
+
+    c.usados.add(t.valeId);
+    await _store.guardarClaves(c);
+    if (local != null) {
+      local.estado = EstadoTicket.servido;
+      local.consumidoUtc = ahora;
+      await _store.guardarDia(dia!);
+    }
+    cola = [
+      ...cola,
+      MarcaPendiente(ticket: lectura.trim(), operador: _operadorOEquipo, cuandoUtc: ahora),
+    ];
+    await _store.guardarCola(cola);
+    notifyListeners();
+    return RespuestaMarca(ResultadoMarca.ok, ticket: local, persona: t.persona);
+  }
+
+  Future<void> _anotarUsado(String lectura) async {
+    final c = claves;
+    final rotativa = QrRotativo.leer(lectura);
+    if (c == null || rotativa == null) return;
+    final t = c.ticket(rotativa.codigo);
+    if (t == null || !c.usados.add(t.valeId)) return;
+    await _store.guardarClaves(c);
   }
 
   /// Manda al servidor lo que se marcó sin señal.
@@ -387,6 +481,7 @@ class AppState extends ChangeNotifier {
     _token = null;
     dia = null;
     cola = [];
+    claves = null;
     sesion = null;
     notifyListeners();
   }
@@ -403,6 +498,19 @@ class AppState extends ChangeNotifier {
   /// Busca el ticket por token, por código o por la URL completa que trae el QR.
   Ticket? _buscarEn(DiaDeTrabajo? dia, String lectura) {
     if (dia == null) return null;
+
+    // QR rotativo: el ticket se busca por su código en las claves del día, y si tiene reserva, es
+    // esa la que se sirve (#320).
+    final rotativa = QrRotativo.leer(lectura);
+    if (rotativa != null) {
+      final reserva = claves?.ticket(rotativa.codigo)?.bookingId;
+      if (reserva == null) return null;
+      for (final t in dia.tickets) {
+        if (t.id == reserva) return t;
+      }
+      return null;
+    }
+
     var texto = lectura.trim();
     if (texto.contains('/')) texto = texto.substring(texto.lastIndexOf('/') + 1);
     final codigo = texto.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
