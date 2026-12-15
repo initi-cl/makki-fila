@@ -4,14 +4,15 @@ import '../api/models.dart';
 import '../app_state.dart';
 import '../orden.dart';
 import 'anotar_screen.dart';
+import 'aviso_rechazos.dart';
 import '../texto.dart';
 
-/// La lista del día, para quien llega sin QR: los que se anotaron por el enlace general se
-/// buscan por nombre y se marcan a mano.
+/// La lista del día, para quien llega sin QR: se busca por nombre y se marca a mano.
 ///
-/// La gente de empresas **acreditadas** no aparece acá a propósito: ellos llegan con QR, y
-/// tenerlos en una lista que se marca con un toque invitaba justamente a saltarse el QR. Si a
-/// alguno se le apagó el teléfono, el camino es dictar su código en el lector.
+/// Están todos los que reservaron, también la gente de empresas **acreditadas**, mezclada con
+/// las demás y con el mismo toque para marcar (Nicolás, 15-12-2026: facilita el flujo, y lo
+/// importante es el recuento de tickets). En su fila se ve si su reserva tiene ticket: sin
+/// ticket el servidor no la sirve.
 class ListScreen extends StatefulWidget {
   const ListScreen({super.key, required this.estado});
 
@@ -42,11 +43,10 @@ class _ListScreenState extends State<ListScreen> {
   @override
   Widget build(BuildContext context) {
     final dia = widget.estado.dia;
-    final acreditados = (dia?.tickets ?? []).where((t) => t.acreditada).length;
 
-    // La base: todos los del enlace, anulados incluidos. Sobre esta se cuentan los botones,
-    // para que el número no dependa de lo que haya escrito en el buscador.
-    final base = (dia?.tickets ?? []).where((t) => !t.acreditada).toList();
+    // La base: todos los del día, acreditadas y anulados incluidos. Sobre esta se cuentan los
+    // botones, para que el número no dependa de lo que haya escrito en el buscador.
+    final base = (dia?.tickets ?? <Ticket>[]).toList();
     final servidos = base.where((t) => t.estado == EstadoTicket.servido).length;
     final anulados = base.where((t) => t.estado == EstadoTicket.anulado).length;
     final noCancelados =
@@ -179,17 +179,10 @@ class _ListScreenState extends State<ListScreen> {
               ),
             ),
           ),
-          if (acreditados > 0)
-            Container(
-              width: double.infinity,
-              color: const Color(0xFFFDF6E7),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Text(
-                '$acreditados ticket(s) de empresas acreditadas no salen acá: llegan con QR. '
-                'Si a alguien se le apagó el teléfono, dicta su código en el lector.',
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
+          // Lo que el servidor no aceptó al sincronizar, aunque lo haya mandado el reintento de
+          // fondo: queda acá hasta que lo cierren.
+          AvisoRechazos(
+              estado: widget.estado, margen: const EdgeInsets.fromLTRB(12, 4, 12, 8)),
           const Divider(height: 1),
           Expanded(
             child: filas.isEmpty
@@ -404,7 +397,7 @@ class _ListScreenState extends State<ListScreen> {
       FiltroLista.noCancelados => 'Nadie quedó como no cancelado',
       FiltroLista.paraLlevar => 'Nadie pidió para llevar',
       FiltroLista.anulados => 'Nadie ha anulado hoy',
-      FiltroLista.todos => 'No hay nadie anotado por el enlace',
+      FiltroLista.todos => 'No hay nadie anotado hoy',
     };
   }
 
@@ -413,7 +406,13 @@ class _ListScreenState extends State<ListScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(t.persona),
-        content: const Text('Marcar como servido sin escanear el QR.'),
+        // A quien la copia dice sin ticket se le avisa antes: el servidor no lo va a servir. Se
+        // deja intentar igual —quizás su empresa se lo entregó recién—, pero sabiéndolo.
+        content: Text(t.faltaTicket
+            ? 'Está anotado, pero SIN TICKET: su empresa todavía no se lo entrega y el '
+                'servidor no lo va a dar por servido.\n\nSi recién se lo entregaron, puedes '
+                'intentarlo igual.'
+            : 'Marcar como servido sin escanear el QR.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -432,6 +431,8 @@ class _ListScreenState extends State<ListScreen> {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor:
+          resultado == ResultadoMarca.sinTicket ? const Color(0xFFC0392B) : null,
       content: Text(switch (resultado) {
         ResultadoMarca.ok => '${t.persona}: servido',
         ResultadoMarca.yaConsumido => '${t.persona} ya estaba servido',
@@ -444,7 +445,9 @@ class _ListScreenState extends State<ListScreen> {
         ResultadoMarca.valeYaUsado => 'Ese vale ya se usó',
         ResultadoMarca.valeReservado =>
           '${t.persona} tiene almuerzo reservado con ese ticket',
-        ResultadoMarca.sinTicket => '${t.persona} está anotado pero sin ticket',
+        ResultadoMarca.sinTicket =>
+          'Sin ticket: ${t.persona} está anotado, pero su empresa no le entrega el ticket. '
+              'No se le sirve.',
         ResultadoMarca.vencido => 'Ese ticket está vencido',
         _ => 'No se pudo marcar',
       }),
@@ -507,15 +510,10 @@ class _Fila extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                     color: Color(0xFFB45309))),
           ),
-        if (ticket.acreditada)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-                color: const Color(0xFF372B62).withValues(alpha: .12),
-                borderRadius: BorderRadius.circular(999)),
-            child: const Text('con QR',
-                style: TextStyle(fontSize: 11, color: Color(0xFF372B62))),
-          ),
+        // Solo si el servidor lo dice: manda tieneTicket a quien necesita ticket (acreditadas,
+        // mixtas con ficha) y nulo al resto. Un servidor anterior no lo manda: no se muestra nada.
+        if (ticket.tieneTicket != null)
+          _MarcaTicket(conTicket: ticket.tieneTicket!),
       ]),
       subtitle: Text([
             ticket.codigoLegible,
@@ -552,6 +550,33 @@ class _Fila extends StatelessWidget {
         else
           FilledButton(onPressed: onMarcar, child: const Text('Marcar')),
       ]),
+    );
+  }
+}
+
+/// Si la reserva de una acreditada tiene ticket. «con ticket» es discreta: es lo normal.
+/// «sin ticket» va en color de advertencia, porque el servidor responde «Anotado, pero sin
+/// ticket» y no se le sirve.
+class _MarcaTicket extends StatelessWidget {
+  const _MarcaTicket({required this.conTicket});
+
+  final bool conTicket;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = conTicket ? const Color(0xFF6B7280) : const Color(0xFFB45309);
+    return Container(
+      key: ValueKey(conTicket ? 'lista.fila.conTicket' : 'lista.fila.sinTicket'),
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+          color: color.withValues(alpha: conTicket ? .10 : .14),
+          borderRadius: BorderRadius.circular(999)),
+      child: Text(conTicket ? 'con ticket' : 'sin ticket',
+          style: TextStyle(
+              fontSize: 11,
+              fontWeight: conTicket ? FontWeight.w500 : FontWeight.w700,
+              color: color)),
     );
   }
 }

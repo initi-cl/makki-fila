@@ -72,6 +72,7 @@ class Ticket {
     this.anuladoUtc,
     this.paraLlevar = false,
     this.creadoUtc,
+    this.tieneTicket,
   });
 
   final String id;
@@ -81,8 +82,17 @@ class Ticket {
   final String? area;
   final String? empresa;
 
-  /// Viene de una empresa acreditada: llega con QR y no aparece en la lista del enlace general.
+  /// Viene de una empresa acreditada. Aparece en la lista como cualquier otra reserva y se
+  /// marca con el mismo toque (Nicolás, 15-12-2026: lo que importa es el recuento de tickets).
   final bool acreditada;
+
+  /// La reserva tiene un ticket amarrado (`tieneTicket` de /api/line/today). Importa en las
+  /// acreditadas: sin ticket el servidor responde «Anotado, pero sin ticket» y no se le sirve.
+  /// Nulo = el servidor no lo manda (versión anterior) o vino con un tipo inesperado: no se
+  /// sabe, y la app se porta como antes.
+  ///
+  /// No es final: si al marcar el servidor responde SinTicket, la copia se corrige al tiro.
+  bool? tieneTicket;
 
   final String opcion;
 
@@ -128,6 +138,7 @@ class Ticket {
             ? null
             : DateTime.tryParse(j['cancelledUtc'] as String)?.toUtc(),
         paraLlevar: j['paraLlevar'] as bool? ?? false,
+        tieneTicket: j['tieneTicket'] is bool ? j['tieneTicket'] as bool : null,
       );
 
   Map<String, dynamic> aJson() => {
@@ -146,7 +157,13 @@ class Ticket {
         'comment': comentario,
         'cancelledUtc': anuladoUtc?.toIso8601String(),
         'paraLlevar': paraLlevar,
+        'tieneTicket': tieneTicket,
       };
+
+  /// Necesita ticket y no lo tiene: el servidor no la sirve, así que sin señal tampoco. El
+  /// servidor manda tieneTicket (true/false) solo a quien lo necesita y nulo al resto, así que
+  /// basta con mirar el campo, sin depender de lo que la copia diga de su empresa.
+  bool get faltaTicket => tieneTicket == false;
 }
 
 /// Una empresa elegible al anotar a alguien en el mesón.
@@ -338,6 +355,15 @@ class DiaDeTrabajo {
   /// Cuándo se bajó esta copia: la app avisa si está vieja.
   final DateTime bajadoUtc;
 
+  /// Pone en su lugar la versión de una reserva que mandó el servidor. Devuelve false si esa
+  /// reserva no está en la copia (no se agrega: podría no ser de este día).
+  bool reemplazarTicket(Ticket nuevo) {
+    final i = tickets.indexWhere((t) => t.id == nuevo.id);
+    if (i < 0) return false;
+    tickets[i] = nuevo;
+    return true;
+  }
+
   /// Aplica un cambio de opción confirmado por el servidor: el ticket se reemplaza en su
   /// lugar —así no salta de posición en la lista— y las opciones tocadas toman el cupo y los
   /// reservados que mandó el servidor, sin perder el orden de la minuta.
@@ -417,6 +443,85 @@ class MarcaPendiente {
         cuandoUtc: DateTime.parse(j['atUtc'] as String).toUtc(),
       );
 }
+
+/// Lo que contestó el servidor por cada marca de la cola al sincronizar (`results` de
+/// /api/line/sync).
+class ResultadoDeSincronia {
+  const ResultadoDeSincronia({required this.ticket, required this.estado, this.persona, this.opcion});
+
+  /// La lectura tal como se encoló (token, código o QR rotativo).
+  final String ticket;
+
+  /// El status del servidor: Ok, AlreadyConsumed, SinTicket, Cancelled…
+  final String estado;
+  final String? persona;
+  final String? opcion;
+
+  /// Entró, o ya estaba servida (otra tablet se adelantó): en ambos casos la persona quedó
+  /// registrada como servida.
+  bool get aceptada => estado == 'Ok' || estado == 'AlreadyConsumed';
+
+  factory ResultadoDeSincronia.desdeJson(Map<String, dynamic> j) => ResultadoDeSincronia(
+        ticket: j['ticket'] is String ? j['ticket'] as String : '',
+        estado: j['status'] is String ? j['status'] as String : '',
+        persona: _textoONulo(j['persona']),
+        opcion: _textoONulo(j['opcion']),
+      );
+}
+
+/// Una marca hecha sin señal que el servidor no aceptó al sincronizar. Se guarda en el equipo y
+/// se muestra hasta que alguien la lee y la cierra: esa persona comió y no quedó registrada.
+class MarcaRechazada {
+  const MarcaRechazada({
+    required this.ticket,
+    required this.persona,
+    required this.motivo,
+    this.opcion,
+    this.cuandoUtc,
+  });
+
+  final String ticket;
+  final String persona;
+  final String? opcion;
+
+  /// Por qué la rechazó, en palabras del mesón.
+  final String motivo;
+
+  /// Cuándo se marcó en la tablet.
+  final DateTime? cuandoUtc;
+
+  Map<String, dynamic> aJson() => {
+        'ticket': ticket,
+        'persona': persona,
+        'opcion': opcion,
+        'motivo': motivo,
+        'atUtc': cuandoUtc?.toIso8601String(),
+      };
+
+  factory MarcaRechazada.desdeJson(Map<String, dynamic> j) => MarcaRechazada(
+        ticket: j['ticket'] as String? ?? '',
+        persona: j['persona'] as String? ?? '',
+        opcion: j['opcion'] as String?,
+        motivo: j['motivo'] as String? ?? '',
+        cuandoUtc: DateTime.tryParse(j['atUtc'] as String? ?? '')?.toUtc(),
+      );
+}
+
+/// Por qué no se aceptó una marca, en una frase para el mesón.
+String motivoDeRechazo(ResultadoMarca r) => switch (r) {
+      ResultadoMarca.sinTicket => 'Sin ticket: su empresa no se lo entrega',
+      ResultadoMarca.anulado => 'La reserva estaba anulada',
+      ResultadoMarca.desactivado => 'Su empresa lo desactivó',
+      ResultadoMarca.otroDia => 'El ticket era de otro día',
+      ResultadoMarca.vencido => 'Ticket vencido',
+      ResultadoMarca.valeYaUsado => 'Ese vale ya se había usado',
+      ResultadoMarca.valeReservado => 'Ticket reservado para el almuerzo',
+      ResultadoMarca.soloParaAlmuerzo => 'Sirve solo para el almuerzo',
+      ResultadoMarca.qrVencido => 'QR vencido',
+      ResultadoMarca.qrNoValido => 'QR no válido',
+      ResultadoMarca.qrFijoNoAdmitido => 'Tenía que mostrar el QR que cambia',
+      _ => 'El servidor no reconoce ese ticket',
+    };
 
 /// Lo que el mesón necesita ver después de marcar.
 ///

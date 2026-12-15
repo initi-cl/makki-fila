@@ -66,6 +66,10 @@ class AppState extends ChangeNotifier {
   Sesion? sesion;
   DiaDeTrabajo? dia;
   List<MarcaPendiente> cola = [];
+
+  /// Marcas hechas sin señal que el servidor no aceptó. Quedan a la vista hasta que alguien
+  /// las cierre ([descartarRechazos]): esa persona comió y su almuerzo no quedó registrado.
+  List<MarcaRechazada> rechazos = [];
   bool cargando = false;
   String? error;
 
@@ -90,12 +94,14 @@ class AppState extends ChangeNotifier {
         orElse: () => ResolucionCamara.automatica);
     camaraFrontal = await _store.camaraFrontal();
     cola = await _store.cola();
+    rechazos = await _store.rechazos();
     dia = await _store.diaGuardado();
     claves = await _store.claves(_hoy);
     notifyListeners();
 
     if (enrolado) {
-      await sincronizar();
+      // El refresco va justo después: no hace falta que sincronizar baje el día otra vez.
+      await sincronizar(refrescarDespues: false);
       await refrescar();
     }
     _arrancarReintentos();
@@ -195,12 +201,17 @@ class AppState extends ChangeNotifier {
       final bajado = await _api.dia();
       // Las marcas que aún no llegaron al servidor se vuelven a aplicar sobre la copia nueva,
       // si no el ticket reaparecería como pendiente y alguien lo serviría dos veces.
+      //
+      // Salvo las de una reserva que la copia nueva dice sin ticket: no se dan por servidas,
+      // pero siguen en la cola y viajan en el próximo /sync. Decide el servidor: si entretanto
+      // le entregaron el ticket la sirve, y si no, la rechaza, queda en su auditoría y el aviso
+      // con el nombre sale por el camino de siempre (los results del sync).
       for (final m in cola) {
         final t = _buscarEn(bajado, m.ticket);
-        if (t != null && t.estado != EstadoTicket.anulado) {
-          t.estado = EstadoTicket.servido;
-          t.consumidoUtc = m.cuandoUtc;
-        }
+        if (t == null || t.estado == EstadoTicket.anulado) continue;
+        if (t.faltaTicket && t.estado == EstadoTicket.vigente) continue;
+        t.estado = EstadoTicket.servido;
+        t.consumidoUtc = m.cuandoUtc;
       }
       dia = bajado;
       await _store.guardarDia(bajado);
@@ -325,47 +336,80 @@ class AppState extends ChangeNotifier {
 
     try {
       final r = await _api.marcar(lectura, _operadorOEquipo);
+      // La espera puede durar segundos y entretanto un refresco reemplaza la copia del día: se
+      // vuelve a buscar la reserva, porque el objeto de antes ya no es el que se ve en la lista.
+      final actual = _buscarEn(dia, lectura) ?? local;
       // Un QR rotativo que el servidor ya dio por usado queda anotado: si después se cae la red, la
       // tablet no lo vuelve a servir.
       if (r.resultado == ResultadoMarca.ok || r.resultado == ResultadoMarca.yaConsumido) {
         await _anotarUsado(lectura);
       }
-      if (r.resultado == ResultadoMarca.ok && local != null) {
-        local.estado = EstadoTicket.servido;
-        local.consumidoUtc = r.ticket?.consumidoUtc ?? DateTime.now().toUtc();
+      if (r.resultado == ResultadoMarca.ok && actual != null) {
+        actual.estado = EstadoTicket.servido;
+        actual.consumidoUtc = r.ticket?.consumidoUtc ?? DateTime.now().toUtc();
+        await _store.guardarDia(dia!);
+      }
+      // El servidor dice que no tiene ticket: la copia se corrige —con la reserva que mandó el
+      // servidor, si vino— para que, si después se cae la red, la tablet tampoco la sirva. No
+      // depende de lo que la copia diga de su empresa: puede estar atrasada.
+      if (r.resultado == ResultadoMarca.sinTicket && dia != null) {
+        final delServidor = r.ticket;
+        if (delServidor != null && dia!.reemplazarTicket(delServidor)) {
+          delServidor.tieneTicket ??= false;
+        } else if (actual != null) {
+          actual.tieneTicket = false;
+        }
         await _store.guardarDia(dia!);
       }
       notifyListeners();
       // Si el servidor no mandó la reserva, se muestra la de la copia del día (nombre y opción).
-      return r.conReserva(local);
+      return r.conReserva(_buscarEn(dia, lectura) ?? actual);
     } catch (_) {
+      // Igual que arriba: la copia pudo cambiar mientras se esperaba la respuesta (hasta el
+      // tiempo límite), así que se decide con lo que dice ahora.
+      final actual = _buscarEn(dia, lectura) ?? local;
+
       // El QR rotativo se valida acá, con la clave del día que se bajó (#320).
       final rotativa = QrRotativo.leer(lectura);
-      if (rotativa != null) return _marcarRotativoSinSenal(lectura, rotativa, local);
+      if (rotativa != null) return _marcarRotativoSinSenal(lectura, rotativa, actual);
 
       // Sin señal: se marca localmente y se encola. La hora que queda es esta, la real.
-      if (local == null) {
+      if (actual == null) {
         // Se distingue el caso: si hay copia del día bajada, el problema no es la red —
         // ese ticket no está en la lista. Decir "sin conexión" haría que el mesón deje
         // pasar a alguien pensando que es culpa del wifi.
         return RespuestaMarca(
             dia == null ? ResultadoMarca.sinConexion : ResultadoMarca.fueraDeLaCopia);
       }
+      if (actual.estado == EstadoTicket.anulado) {
+        return RespuestaMarca(ResultadoMarca.anulado, ticket: actual);
+      }
+      if (actual.estado == EstadoTicket.servido) {
+        return RespuestaMarca(ResultadoMarca.yaConsumido, ticket: actual);
+      }
 
-      local.estado = EstadoTicket.servido;
-      local.consumidoUtc = DateTime.now().toUtc();
+      // Reserva que la copia sabe sin ticket (el servidor solo manda tieneTicket = false a
+      // quien lo necesita): con señal respondería «Anotado, pero sin ticket» y no se le
+      // serviría. Sin señal pasa lo mismo: ni se marca ni se encola. Con tieneTicket nulo
+      // (no lo necesita, o servidor anterior) se sirve como siempre.
+      if (actual.faltaTicket) {
+        return RespuestaMarca(ResultadoMarca.sinTicket, ticket: actual);
+      }
+
+      actual.estado = EstadoTicket.servido;
+      actual.consumidoUtc = DateTime.now().toUtc();
       cola = [
         ...cola,
         MarcaPendiente(
-          ticket: local.token.isNotEmpty ? local.token : local.codigo,
+          ticket: actual.token.isNotEmpty ? actual.token : actual.codigo,
           operador: _operadorOEquipo,
-          cuandoUtc: local.consumidoUtc!,
+          cuandoUtc: actual.consumidoUtc!,
         ),
       ];
       await _store.guardarDia(dia!);
       await _store.guardarCola(cola);
       notifyListeners();
-      return RespuestaMarca(ResultadoMarca.ok, ticket: local);
+      return RespuestaMarca(ResultadoMarca.ok, ticket: actual);
     }
   }
 
@@ -461,19 +505,79 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<({int aplicadas, int rechazadas})> sincronizar({bool silencioso = false}) async {
+  /// [refrescarDespues]: con lo que entró, baja el día de nuevo para quedar igual que el
+  /// servidor (lo que se marcó en otros equipos, las anulaciones, quién tiene ticket).
+  Future<({int aplicadas, int rechazadas})> sincronizar(
+      {bool silencioso = false, bool refrescarDespues = true}) async {
     if (!enrolado || cola.isEmpty) return (aplicadas: 0, rechazadas: 0);
+    // Se mandan las que hay ahora. Lo que se marque mientras se espera la respuesta queda en la
+    // cola para la próxima vuelta: vaciarla entera lo perdería.
+    final enviadas = List<MarcaPendiente>.of(cola);
+    final ({int aplicadas, List<ResultadoDeSincronia> resultados}) respuesta;
     try {
-      final resultado = await _api.sincronizar(cola);
-      cola = [];
-      await _store.guardarCola(cola);
-      notifyListeners();
-      return resultado;
+      respuesta = await _api.sincronizar(enviadas);
     } catch (e) {
+      // Sin red, 500 o tiempo agotado: la cola queda entera para el siguiente intento.
       if (!silencioso) error = _mensaje(e);
       notifyListeners();
       return (aplicadas: 0, rechazadas: 0);
     }
+
+    cola = cola.where((m) => !enviadas.contains(m)).toList();
+    await _store.guardarCola(cola);
+
+    final nuevos = <MarcaRechazada>[];
+    for (final r in respuesta.resultados) {
+      final t = _buscarEn(dia, r.ticket);
+      if (r.aceptada) {
+        if (t != null && t.estado != EstadoTicket.anulado) t.estado = EstadoTicket.servido;
+        continue;
+      }
+      final resultado = ApiClient.interpretar(r.estado);
+      MarcaPendiente? marca;
+      for (final m in enviadas) {
+        if (m.ticket == r.ticket) marca = m;
+      }
+      nuevos.add(MarcaRechazada(
+        ticket: r.ticket,
+        persona: r.persona ?? t?.persona ?? (t?.codigoLegible ?? 'Ticket sin nombre'),
+        opcion: r.opcion ?? t?.opcion,
+        motivo: motivoDeRechazo(resultado),
+        cuandoUtc: marca?.cuandoUtc,
+      ));
+      // La copia se corrige con lo que dijo el servidor: esa marca no quedó.
+      if (t != null) {
+        if (resultado == ResultadoMarca.sinTicket) t.tieneTicket = false;
+        if (resultado == ResultadoMarca.anulado) {
+          t.estado = EstadoTicket.anulado;
+        } else if (t.estado == EstadoTicket.servido) {
+          t.estado = EstadoTicket.vigente;
+          t.consumidoUtc = null;
+        }
+      }
+    }
+    if (nuevos.isNotEmpty) {
+      rechazos = [...rechazos, ...nuevos];
+      await _store.guardarRechazos(rechazos);
+    }
+    if (dia != null) await _store.guardarDia(dia!);
+    error = null;
+    notifyListeners();
+
+    if (refrescarDespues) await refrescar(silencioso: true);
+
+    final rechazadas = nuevos.length;
+    final aceptadas = respuesta.resultados.isEmpty
+        ? respuesta.aplicadas
+        : respuesta.resultados.length - rechazadas;
+    return (aplicadas: aceptadas, rechazadas: rechazadas);
+  }
+
+  /// Quien atiende leyó los rechazos y los cierra.
+  Future<void> descartarRechazos() async {
+    rechazos = [];
+    await _store.guardarRechazos(rechazos);
+    notifyListeners();
   }
 
   Future<void> desenrolar() async {
@@ -481,6 +585,7 @@ class AppState extends ChangeNotifier {
     _token = null;
     dia = null;
     cola = [];
+    rechazos = [];
     claves = null;
     sesion = null;
     notifyListeners();
