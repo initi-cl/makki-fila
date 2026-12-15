@@ -202,34 +202,16 @@ class AppState extends ChangeNotifier {
       // Las marcas que aún no llegaron al servidor se vuelven a aplicar sobre la copia nueva,
       // si no el ticket reaparecería como pendiente y alguien lo serviría dos veces.
       //
-      // Salvo las de una reserva que la copia nueva dice sin ticket: el servidor las va a
-      // rechazar igual. Se sacan de la cola y se muestran como rechazo, para que el mesón sepa
-      // ya que ese almuerzo no queda registrado.
-      final quedan = <MarcaPendiente>[];
-      final sinTicket = <MarcaRechazada>[];
+      // Salvo las de una reserva que la copia nueva dice sin ticket: no se dan por servidas,
+      // pero siguen en la cola y viajan en el próximo /sync. Decide el servidor: si entretanto
+      // le entregaron el ticket la sirve, y si no, la rechaza, queda en su auditoría y el aviso
+      // con el nombre sale por el camino de siempre (los results del sync).
       for (final m in cola) {
         final t = _buscarEn(bajado, m.ticket);
-        if (t != null && t.faltaTicket && t.estado == EstadoTicket.vigente) {
-          sinTicket.add(MarcaRechazada(
-            ticket: m.ticket,
-            persona: t.persona,
-            opcion: t.opcion,
-            motivo: motivoDeRechazo(ResultadoMarca.sinTicket),
-            cuandoUtc: m.cuandoUtc,
-          ));
-          continue;
-        }
-        quedan.add(m);
-        if (t != null && t.estado != EstadoTicket.anulado) {
-          t.estado = EstadoTicket.servido;
-          t.consumidoUtc = m.cuandoUtc;
-        }
-      }
-      if (sinTicket.isNotEmpty) {
-        cola = quedan;
-        rechazos = [...rechazos, ...sinTicket];
-        await _store.guardarCola(cola);
-        await _store.guardarRechazos(rechazos);
+        if (t == null || t.estado == EstadoTicket.anulado) continue;
+        if (t.faltaTicket && t.estado == EstadoTicket.vigente) continue;
+        t.estado = EstadoTicket.servido;
+        t.consumidoUtc = m.cuandoUtc;
       }
       dia = bajado;
       await _store.guardarDia(bajado);

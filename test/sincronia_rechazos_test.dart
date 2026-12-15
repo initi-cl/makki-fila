@@ -253,7 +253,8 @@ void main() {
       estado.dispose();
     });
 
-    test('refrescar con cola: se reaplica lo encolado, salvo lo que la copia nueva dice sin ticket', () async {
+    test('refrescar con cola: se reaplica lo encolado; lo «sin ticket» no se da por servido pero viaja en el sync',
+        () async {
       final tickets = [reserva('a1', 'Ana Pérez', 'Yadran'), reserva('b2', 'Bruno Díaz', 'Yadran')];
       hoy = diaJson([
         reserva('a1', 'Ana Pérez', 'Yadran', tieneTicket: true),
@@ -265,12 +266,51 @@ void main() {
       final estado = AppState(LocalStore());
       await estado.iniciar();
 
-      expect(estado.pendientes, 1);
-      expect(estado.cola.single.ticket, 'tok-a1');
+      // Las dos siguen en la cola; solo la que tiene ticket se da por servida en la copia.
+      expect(estado.cola.map((m) => m.ticket), ['tok-a1', 'tok-b2']);
       expect(ticketDe(estado, 'a1').estado, EstadoTicket.servido, reason: 'lo encolado se reaplica');
       expect(ticketDe(estado, 'b2').estado, EstadoTicket.vigente);
+      expect(estado.rechazos, isEmpty, reason: 'el rechazo lo decide el servidor');
+
+      // En el próximo sync viajan las dos; el servidor rechaza a Bruno y el aviso sale por results.
+      late List<String> enviadas;
+      alSincronizar = (_, cuerpo) {
+        enviadas = [for (final m in cuerpo['marks'] as List) (m as Map)['ticket'] as String];
+        return {
+          'applied': 2,
+          'results': [
+            {'ticket': 'tok-a1', 'status': 'Ok', 'persona': 'Ana Pérez', 'opcion': 'Cazuela'},
+            {'ticket': 'tok-b2', 'status': 'SinTicket', 'persona': 'Bruno Díaz', 'opcion': 'Cazuela'},
+          ],
+        };
+      };
+      await estado.sincronizar();
+      expect(enviadas, ['tok-a1', 'tok-b2']);
+      expect(estado.pendientes, 0);
       expect(estado.rechazos.single.persona, 'Bruno Díaz');
       expect(estado.rechazos.single.motivo, startsWith('Sin ticket'));
+      expect(ticketDe(estado, 'b2').estado, EstadoTicket.vigente);
+      estado.dispose();
+    });
+
+    test('refrescar con cola: si entretanto le entregaron el ticket, el servidor la sirve', () async {
+      final tickets = [reserva('b2', 'Bruno Díaz', 'Yadran')];
+      hoy = diaJson([reserva('b2', 'Bruno Díaz', 'Yadran', tieneTicket: false)]);
+      equipo(tickets, cola: ['tok-b2']);
+      alSincronizar = (_, __) => 500;
+      final estado = AppState(LocalStore());
+      await estado.iniciar();
+      expect(estado.pendientes, 1);
+
+      alSincronizar = (_, __) => {
+            'applied': 1,
+            'results': [{'ticket': 'tok-b2', 'status': 'Ok', 'persona': 'Bruno Díaz', 'opcion': 'Cazuela'}],
+          };
+      hoy = diaJson([reserva('b2', 'Bruno Díaz', 'Yadran', tieneTicket: true, estado: 'servido')]);
+      await estado.sincronizar();
+      expect(estado.pendientes, 0);
+      expect(estado.rechazos, isEmpty);
+      expect(ticketDe(estado, 'b2').estado, EstadoTicket.servido);
       estado.dispose();
     });
   });
