@@ -30,7 +30,8 @@ void main() {
   List<Map<String, dynamic>> tresReservas() => [
         reserva('a1', 'Ana Pérez', 'Yadran', acreditada: true, tieneTicket: true),
         reserva('b2', 'Bruno Díaz', 'Yadran', acreditada: true, tieneTicket: false),
-        reserva('c3', 'Carla Soto', 'Sealand', tieneTicket: false),
+        // Contrato del servidor: a quien no necesita ticket (una abierta) le manda null.
+        reserva('c3', 'Carla Soto', 'Sealand', tieneTicket: null),
       ];
 
   Map<String, Object> preferencias(List<Map<String, dynamic>> tickets, {String? baseUrl}) => {
@@ -116,7 +117,7 @@ void main() {
       expect(find.descendant(of: filaDe('Ana Pérez'), matching: find.text('con ticket')), findsOneWidget);
       expect(find.descendant(of: filaDe('Ana Pérez'), matching: find.text('sin ticket')), findsNothing);
       expect(find.descendant(of: filaDe('Bruno Díaz'), matching: find.text('sin ticket')), findsOneWidget);
-      // La abierta no lleva marca, aunque el servidor diga que no tiene ticket: no lo necesita.
+      // La abierta no lleva marca: no necesita ticket y el servidor le manda null.
       expect(find.descendant(of: filaDe('Carla Soto'), matching: find.textContaining('ticket')),
           findsNothing);
       // Nadie lleva el antiguo «con QR».
@@ -343,11 +344,20 @@ void main() {
       estado.dispose();
     });
 
-    test('abierta con tieneTicket false: se sirve igual (las abiertas no usan ticket)', () async {
+    test('abierta (tieneTicket null): se sirve y se encola como siempre', () async {
       final estado = await iniciar(tresReservas());
       final r = await estado.marcar('tok-c3');
       expect(r.resultado, ResultadoMarca.ok);
       expect(estado.pendientes, 1);
+      estado.dispose();
+    });
+
+    test('tieneTicket false frena aunque la copia no diga acreditada (el servidor solo lo manda a quien lo necesita)',
+        () async {
+      final estado = await iniciar([reserva('m5', 'Marta Mixta', 'Mixta SpA', tieneTicket: false)]);
+      final r = await estado.marcar('tok-m5');
+      expect(r.resultado, ResultadoMarca.sinTicket);
+      expect(estado.pendientes, 0);
       estado.dispose();
     });
 

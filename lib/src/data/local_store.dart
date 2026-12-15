@@ -19,6 +19,7 @@ class LocalStore {
   static const _kResolucion = 'resolucionCamara';
   static const _kFrontal = 'camaraFrontal';
   static const _kClaves = 'clavesDelDia';
+  static const _kRechazos = 'marcasRechazadas';
 
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
@@ -57,6 +58,7 @@ class LocalStore {
     await p.remove(_kDia);
     await p.remove(_kCola);
     await p.remove(_kClaves);
+    await p.remove(_kRechazos);
   }
 
   /// Las claves del día del QR rotativo (#320). Solo las de hoy: las de otro día se descartan al
@@ -106,4 +108,21 @@ class LocalStore {
 
   Future<void> guardarCola(List<MarcaPendiente> marcas) async => (await _prefs)
       .setString(_kCola, jsonEncode(marcas.map((m) => m.aJson()).toList()));
+
+  /// Las marcas sin señal que el servidor rechazó y nadie ha cerrado todavía. Se guardan para
+  /// que el aviso sobreviva a que se cierre la app.
+  Future<List<MarcaRechazada>> rechazos() async {
+    final texto = (await _prefs).getString(_kRechazos);
+    if (texto == null) return [];
+    try {
+      return (jsonDecode(texto) as List)
+          .map((m) => MarcaRechazada.desdeJson(m as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> guardarRechazos(List<MarcaRechazada> r) async => (await _prefs)
+      .setString(_kRechazos, jsonEncode(r.map((m) => m.aJson()).toList()));
 }

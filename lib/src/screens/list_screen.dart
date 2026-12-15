@@ -4,6 +4,7 @@ import '../api/models.dart';
 import '../app_state.dart';
 import '../orden.dart';
 import 'anotar_screen.dart';
+import 'aviso_rechazos.dart';
 import '../texto.dart';
 
 /// La lista del día, para quien llega sin QR: se busca por nombre y se marca a mano.
@@ -178,6 +179,10 @@ class _ListScreenState extends State<ListScreen> {
               ),
             ),
           ),
+          // Lo que el servidor no aceptó al sincronizar, aunque lo haya mandado el reintento de
+          // fondo: queda acá hasta que lo cierren.
+          AvisoRechazos(
+              estado: widget.estado, margen: const EdgeInsets.fromLTRB(12, 4, 12, 8)),
           const Divider(height: 1),
           Expanded(
             child: filas.isEmpty
@@ -401,7 +406,13 @@ class _ListScreenState extends State<ListScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(t.persona),
-        content: const Text('Marcar como servido sin escanear el QR.'),
+        // A quien la copia dice sin ticket se le avisa antes: el servidor no lo va a servir. Se
+        // deja intentar igual —quizás su empresa se lo entregó recién—, pero sabiéndolo.
+        content: Text(t.faltaTicket
+            ? 'Está anotado, pero SIN TICKET: su empresa todavía no se lo entrega y el '
+                'servidor no lo va a dar por servido.\n\nSi recién se lo entregaron, puedes '
+                'intentarlo igual.'
+            : 'Marcar como servido sin escanear el QR.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -499,9 +510,9 @@ class _Fila extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                     color: Color(0xFFB45309))),
           ),
-        // Solo en las acreditadas, y solo si el servidor lo dice: un servidor anterior no
-        // manda tieneTicket y entonces no se muestra nada.
-        if (ticket.acreditada && ticket.tieneTicket != null)
+        // Solo si el servidor lo dice: manda tieneTicket a quien necesita ticket (acreditadas,
+        // mixtas con ficha) y nulo al resto. Un servidor anterior no lo manda: no se muestra nada.
+        if (ticket.tieneTicket != null)
           _MarcaTicket(conTicket: ticket.tieneTicket!),
       ]),
       subtitle: Text([

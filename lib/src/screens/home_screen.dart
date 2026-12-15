@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../actualizacion.dart';
 import '../app_state.dart';
 import 'anotar_screen.dart';
+import 'aviso_rechazos.dart';
 import 'caja_screen.dart';
 import 'resumen_del_dia.dart';
 import 'list_screen.dart';
@@ -106,6 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
               avance: _bajando,
               onActualizar: _actualizar,
             ),
+            AvisoRechazos(estado: estado, margen: const EdgeInsets.only(bottom: 14)),
             if (estado.pendientes > 0)
               _Aviso(
                 color: const Color(0xFFFDF6E7),

@@ -92,7 +92,7 @@ class ApiClient {
 
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
     final t = j['ticket'] is Map<String, dynamic> ? Ticket.desdeJson(j['ticket'] as Map<String, dynamic>) : null;
-    return RespuestaMarca.desdeJson(j, _interpretar(j['status'] as String?), t);
+    return RespuestaMarca.desdeJson(j, interpretar(j['status'] as String?), t);
   }
 
   /// Anota a alguien desde el mesón. [sobrecupo] suma una ración cuando la opción está llena.
@@ -211,12 +211,12 @@ class ApiClient {
 
   /// Envía de una vez lo marcado sin señal, con la hora real de cada marca.
   ///
-  /// Devuelve cuántas entraron y cuántas el servidor no pudo aplicar. Lo segundo importa: una
-  /// marca rechazada —el ticket estaba anulado, o era de otro día— se perdería en silencio si
-  /// solo se contaran las que llegaron, y quien atendió nunca sabría que ese almuerzo no quedó
-  /// registrado.
-  Future<({int aplicadas, int rechazadas})> sincronizar(List<MarcaPendiente> marcas) async {
-    if (marcas.isEmpty) return (aplicadas: 0, rechazadas: 0);
+  /// Devuelve lo que dijo el servidor de cada marca. Importa sobre todo lo rechazado: una marca
+  /// rechazada —sin ticket, anulada, de otro día— se perdería en silencio si solo se contara, y
+  /// quien atendió nunca sabría a quién no se le registró el almuerzo.
+  Future<({int aplicadas, List<ResultadoDeSincronia> resultados})> sincronizar(
+      List<MarcaPendiente> marcas) async {
+    if (marcas.isEmpty) return (aplicadas: 0, resultados: <ResultadoDeSincronia>[]);
     final r = await http
         .post(
           _uri('/api/line/sync'),
@@ -228,21 +228,19 @@ class ApiClient {
     if (r.statusCode != 200) throw Exception('No se pudo sincronizar (${r.statusCode}).');
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
 
-    const buenos = {'Ok', 'AlreadyConsumed'};
-    final detalle = (j['results'] as List?) ?? [];
-    final rechazadas = detalle
-        .where((d) => !buenos.contains((d as Map<String, dynamic>)['status'] as String? ?? ''))
-        .length;
+    // Cada marca trae su resultado con nombre y opción: con eso la tablet dice A QUIÉN no se le
+    // registró el almuerzo, no solo cuántos.
+    final resultados = ((j['results'] as List?) ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(ResultadoDeSincronia.desdeJson)
+        .toList();
 
-    return (
-      aplicadas: ((j['applied'] as num?)?.toInt() ?? 0) - rechazadas,
-      rechazadas: rechazadas,
-    );
+    return (aplicadas: (j['applied'] as num?)?.toInt() ?? resultados.length, resultados: resultados);
   }
 
   /// Traduce el estado que manda el servidor. Lo que no se reconoce se trata como «no
   /// existe», que es el mensaje más seguro: nunca hace servir un almuerzo por equivocación.
-  static ResultadoMarca _interpretar(String? estado) => switch (estado) {
+  static ResultadoMarca interpretar(String? estado) => switch (estado) {
         'Ok' => ResultadoMarca.ok,
         'AlreadyConsumed' => ResultadoMarca.yaConsumido,
         'Cancelled' => ResultadoMarca.anulado,
