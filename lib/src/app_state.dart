@@ -335,6 +335,15 @@ class AppState extends ChangeNotifier {
         local.consumidoUtc = r.ticket?.consumidoUtc ?? DateTime.now().toUtc();
         await _store.guardarDia(dia!);
       }
+      // El servidor dice que no tiene ticket: la copia se corrige para que, si después se cae
+      // la red, la tablet tampoco la sirva.
+      if (r.resultado == ResultadoMarca.sinTicket &&
+          local != null &&
+          local.acreditada &&
+          local.tieneTicket != false) {
+        local.tieneTicket = false;
+        await _store.guardarDia(dia!);
+      }
       notifyListeners();
       // Si el servidor no mandó la reserva, se muestra la de la copia del día (nombre y opción).
       return r.conReserva(local);
@@ -350,6 +359,13 @@ class AppState extends ChangeNotifier {
         // pasar a alguien pensando que es culpa del wifi.
         return RespuestaMarca(
             dia == null ? ResultadoMarca.sinConexion : ResultadoMarca.fueraDeLaCopia);
+      }
+
+      // Acreditada que la copia sabe sin ticket: con señal el servidor respondería «Anotado,
+      // pero sin ticket» y no se le serviría. Sin señal pasa lo mismo: ni se marca ni se
+      // encola. Con un servidor anterior (tieneTicket nulo) no se sabe y se sirve como antes.
+      if (local.acreditadaSinTicket) {
+        return RespuestaMarca(ResultadoMarca.sinTicket, ticket: local);
       }
 
       local.estado = EstadoTicket.servido;

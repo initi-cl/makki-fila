@@ -72,6 +72,7 @@ class Ticket {
     this.anuladoUtc,
     this.paraLlevar = false,
     this.creadoUtc,
+    this.tieneTicket,
   });
 
   final String id;
@@ -81,8 +82,17 @@ class Ticket {
   final String? area;
   final String? empresa;
 
-  /// Viene de una empresa acreditada: llega con QR y no aparece en la lista del enlace general.
+  /// Viene de una empresa acreditada. Aparece en la lista como cualquier otra reserva y se
+  /// marca con el mismo toque (Nicolás, 15-12-2026: lo que importa es el recuento de tickets).
   final bool acreditada;
+
+  /// La reserva tiene un ticket amarrado (`tieneTicket` de /api/line/today). Importa en las
+  /// acreditadas: sin ticket el servidor responde «Anotado, pero sin ticket» y no se le sirve.
+  /// Nulo = el servidor no lo manda (versión anterior) o vino con un tipo inesperado: no se
+  /// sabe, y la app se porta como antes.
+  ///
+  /// No es final: si al marcar el servidor responde SinTicket, la copia se corrige al tiro.
+  bool? tieneTicket;
 
   final String opcion;
 
@@ -128,6 +138,7 @@ class Ticket {
             ? null
             : DateTime.tryParse(j['cancelledUtc'] as String)?.toUtc(),
         paraLlevar: j['paraLlevar'] as bool? ?? false,
+        tieneTicket: j['tieneTicket'] is bool ? j['tieneTicket'] as bool : null,
       );
 
   Map<String, dynamic> aJson() => {
@@ -146,7 +157,11 @@ class Ticket {
         'comment': comentario,
         'cancelledUtc': anuladoUtc?.toIso8601String(),
         'paraLlevar': paraLlevar,
+        'tieneTicket': tieneTicket,
       };
+
+  /// Acreditada que se sabe sin ticket: el servidor no la sirve, así que sin señal tampoco.
+  bool get acreditadaSinTicket => acreditada && tieneTicket == false;
 }
 
 /// Una empresa elegible al anotar a alguien en el mesón.

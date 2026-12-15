@@ -89,8 +89,8 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   /// Respaldo para cuando el teléfono del comensal no prende: se teclea el código de seis
-  /// caracteres. Es el único camino para la gente de empresas acreditadas, que no aparece en
-  /// la lista.
+  /// caracteres. A quien no trae nada también se le puede buscar en la lista, donde desde el
+  /// 15-12-2026 aparecen todos, también la gente de empresas acreditadas.
   Future<void> _pedirCodigo() async {
     final control = TextEditingController();
     final codigo = await showDialog<String>(
