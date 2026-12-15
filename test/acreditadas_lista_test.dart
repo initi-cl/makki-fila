@@ -174,6 +174,24 @@ void main() {
       await tester.binding.setSurfaceSize(null);
     });
 
+    testWidgets('acreditada con tieneTicket null explícito (no necesita ticket): sin marca, se marca',
+        (tester) async {
+      // Contrato del servidor: null cuando la reserva no necesita ticket (invitado de empresa,
+      // emisor AlReservar, mixta sin ficha…); true/false solo cuando lo necesita.
+      final estado = await abrir(tester, [
+        reserva('a1', 'Ana Pérez', 'Yadran', acreditada: true, tieneTicket: true),
+        reserva('g7', 'Gina Invitada', 'Yadran', acreditada: true, tieneTicket: null),
+      ]);
+      expect(find.text('Gina Invitada'), findsOneWidget);
+      expect(find.descendant(of: filaDe('Gina Invitada'), matching: find.textContaining('ticket')),
+          findsNothing);
+      expect(find.descendant(of: filaDe('Gina Invitada'), matching: find.widgetWithText(FilledButton, 'Marcar')),
+          findsOneWidget);
+      expect(cuentaDe(tester, 'Por servir'), '2');
+      estado.dispose();
+      await tester.binding.setSurfaceSize(null);
+    });
+
     testWidgets('servidor anterior (sin tieneTicket): la acreditada se ve, sin marca', (tester) async {
       final estado = await abrir(tester, [
         reserva('a1', 'Ana Pérez', 'Yadran', acreditada: true),
@@ -338,6 +356,19 @@ void main() {
       final r = await estado.marcar('tok-a1');
       expect(r.resultado, ResultadoMarca.ok);
       expect(estado.pendientes, 1);
+      estado.dispose();
+    });
+
+    test('acreditada con tieneTicket null explícito: se sirve y se encola, como hoy', () async {
+      final estado = await iniciar([
+        reserva('g7', 'Gina Invitada', 'Yadran', acreditada: true, tieneTicket: null),
+      ]);
+      expect(estado.dia!.tickets.single.tieneTicket, isNull);
+      final r = await estado.marcar('tok-g7');
+      expect(r.resultado, ResultadoMarca.ok);
+      expect(estado.pendientes, 1);
+      expect(estado.cola.single.ticket, 'tok-g7');
+      expect(estado.dia!.tickets.single.estado, EstadoTicket.servido);
       estado.dispose();
     });
 
