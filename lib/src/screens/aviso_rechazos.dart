@@ -116,15 +116,8 @@ class _AvisoRechazosState extends State<AvisoRechazos> {
         },
       );
 
-  /// Si alguna está «por confirmar» (el ticket ya figuraba cobrado y pudo ser esta misma marca),
-  /// no se afirma que ninguna quedó sin registrar: se pide revisarlas.
   static String _titulo(List<MarcaRechazada> rechazos) {
     final n = rechazos.length;
-    if (rechazos.any((r) => r.porConfirmar)) {
-      return n == 1
-          ? 'Hay 1 marca hecha sin señal para revisar en el panel:'
-          : 'Hay $n marcas hechas sin señal para revisar en el panel:';
-    }
     return n == 1
         ? 'El servidor no aceptó 1 marca hecha sin señal. No quedó registrada como servida:'
         : 'El servidor no aceptó $n marcas hechas sin señal. No quedaron registradas como servidas:';

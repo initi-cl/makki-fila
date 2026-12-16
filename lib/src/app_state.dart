@@ -368,19 +368,14 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       // Si el servidor no mandó la reserva, se muestra la de la copia del día (nombre y opción).
       return r.conReserva(_buscarEn(dia, lectura) ?? actual);
-    } catch (e) {
+    } catch (_) {
       // Igual que arriba: la copia pudo cambiar mientras se esperaba la respuesta (hasta el
       // tiempo límite), así que se decide con lo que dice ahora.
       final actual = _buscarEn(dia, lectura) ?? local;
-      // Un tiempo agotado o un 5xx pueden llegar después de que el servidor ya guardó la marca: la
-      // que se encola queda anotada así (ver MarcaPendiente.puedeHaberLlegado).
-      final quizasLlego = puedeHaberLlegado(e);
 
       // El QR rotativo se valida acá, con la clave del día que se bajó (#320).
       final rotativa = QrRotativo.leer(lectura);
-      if (rotativa != null) {
-        return _marcarRotativoSinSenal(lectura, rotativa, actual, puedeHaberLlegado: quizasLlego);
-      }
+      if (rotativa != null) return _marcarRotativoSinSenal(lectura, rotativa, actual);
 
       // Sin señal: se marca localmente y se encola. La hora que queda es esta, la real.
       if (actual == null) {
@@ -413,7 +408,6 @@ class AppState extends ChangeNotifier {
           ticket: actual.token.isNotEmpty ? actual.token : actual.codigo,
           operador: _operadorOEquipo,
           cuandoUtc: actual.consumidoUtc!,
-          puedeHaberLlegado: quizasLlego,
         ),
       ];
       await _store.guardarDia(dia!);
@@ -429,7 +423,7 @@ class AppState extends ChangeNotifier {
   /// servidor lo vuelve a juzgar con esa hora, y si otro equipo lo cobró primero queda registrado
   /// como doble cobro (gana el primero).
   Future<RespuestaMarca> _marcarRotativoSinSenal(
-      String lectura, LecturaRotativa rotativa, Ticket? local, {bool puedeHaberLlegado = false}) async {
+      String lectura, LecturaRotativa rotativa, Ticket? local) async {
     final c = claves;
     if (c == null || c.fecha != _hoy) {
       return RespuestaMarca(dia == null ? ResultadoMarca.sinConexion : ResultadoMarca.fueraDeLaCopia);
@@ -463,11 +457,7 @@ class AppState extends ChangeNotifier {
     }
     cola = [
       ...cola,
-      MarcaPendiente(
-          ticket: lectura.trim(),
-          operador: _operadorOEquipo,
-          cuandoUtc: ahora,
-          puedeHaberLlegado: puedeHaberLlegado),
+      MarcaPendiente(ticket: lectura.trim(), operador: _operadorOEquipo, cuandoUtc: ahora),
     ];
     await _store.guardarCola(cola);
     notifyListeners();
@@ -572,32 +562,14 @@ class AppState extends ChangeNotifier {
       {required bool silencioso, required bool refrescarDespues}) async {
     if (!enrolado || cola.isEmpty) return (aplicadas: 0, rechazadas: 0);
 
-    // Antes de mandarlas quedan anotadas como «pueden haber llegado»: si la respuesta no vuelve o
-    // la app se cierra esperándola, el próximo envío sabrá que este pudo haber entrado. Se recuerda
-    // cuáles ya lo estaban, que es lo que distingue un reenvío (ver ResultadoDeSincronia.valeYaUsado).
-    final antes = cola;
-    final yaHabianSalido = [for (final m in antes) m.puedeHaberLlegado];
-    cola = [for (final m in antes) m.comoEnviada()];
     // Se mandan las que hay ahora. Lo que se marque mientras se espera la respuesta queda en la
     // cola para la próxima vuelta: vaciarla entera lo perdería.
     final enviadas = List<MarcaPendiente>.of(cola);
     final ({int aplicadas, List<ResultadoDeSincronia> resultados}) respuesta;
     try {
-      await _store.guardarCola(cola);
       respuesta = await _api.sincronizar(enviadas);
     } catch (e) {
-      // Sin red, 500 o tiempo agotado: la cola queda entera para el siguiente intento. Si es seguro
-      // que no salió del equipo, las que se anotaron recién vuelven a como estaban.
-      if (!puedeHaberLlegado(e)) {
-        cola = [
-          for (final m in cola)
-            if (enviadas.indexWhere((x) => identical(x, m)) case final i when i >= 0 && !yaHabianSalido[i])
-              antes[i]
-            else
-              m,
-        ];
-        await _store.guardarCola(cola);
-      }
+      // Sin red, 500 o tiempo agotado: la cola queda entera para el siguiente intento.
       if (!silencioso) error = _mensaje(e);
       notifyListeners();
       return (aplicadas: 0, rechazadas: 0);
@@ -606,8 +578,10 @@ class AppState extends ChangeNotifier {
     final nuevos = <MarcaRechazada>[];
     for (final r in respuesta.resultados) {
       final t = _buscarEn(dia, r.ticket);
-      final i = enviadas.lastIndexWhere((m) => m.ticket == r.ticket);
-      final marca = i < 0 ? null : enviadas[i];
+      MarcaPendiente? marca;
+      for (final m in enviadas) {
+        if (m.ticket == r.ticket) marca = m;
+      }
       if (r.aceptada) {
         // Un ticket suelto cobrado no es una reserva servida: la copia la arregla el refresco.
         if (r.estado != 'ValeCobrado' && t != null && t.estado != EstadoTicket.anulado) {
@@ -616,22 +590,15 @@ class AppState extends ChangeNotifier {
         continue;
       }
 
-      // «ValeYaUsado» de una marca que ya había salido antes sin respuesta: puede ser ella misma,
-      // que el servidor guardó la primera vez. No hay cómo saberlo (la respuesta no trae la hora
-      // del cobro), así que se muestra igual —esconderlo taparía un doble cobro real— pero como
-      // «por confirmar», y la copia no se toca. Una marca que nunca había salido no puede haberse
-      // cobrado a sí misma: ese sí es un rechazo.
-      final porConfirmar = r.valeYaUsado && i >= 0 && yaHabianSalido[i];
       final resultado = ApiClient.interpretar(r.estado);
       nuevos.add(MarcaRechazada(
         persona: r.persona ?? t?.persona ?? (t?.codigoLegible ?? 'Ticket sin nombre'),
         opcion: r.opcion ?? t?.opcion,
-        motivo: porConfirmar ? motivoValeQuizasYaCobrado : motivoDeRechazo(resultado),
+        motivo: motivoDeRechazo(resultado),
         cuandoUtc: marca?.cuandoUtc,
-        porConfirmar: porConfirmar,
       ));
       // La copia se corrige con lo que dijo el servidor: esa marca no quedó.
-      if (t != null && !porConfirmar) {
+      if (t != null) {
         if (resultado == ResultadoMarca.sinTicket) t.tieneTicket = false;
         if (resultado == ResultadoMarca.anulado) {
           t.estado = EstadoTicket.anulado;

@@ -107,7 +107,7 @@ class LocalStore {
   }
 
   Future<void> guardarCola(List<MarcaPendiente> marcas) async => (await _prefs)
-      .setString(_kCola, jsonEncode(marcas.map((m) => m.aJsonGuardado()).toList()));
+      .setString(_kCola, jsonEncode(marcas.map((m) => m.aJson()).toList()));
 
   /// Las marcas sin señal que el servidor rechazó y nadie ha cerrado todavía. Se guardan para
   /// que el aviso sobreviva a que se cierre la app.

@@ -4,16 +4,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:makki_fila/src/api/api_client.dart';
 import 'package:makki_fila/src/api/models.dart';
 import 'package:makki_fila/src/app_state.dart';
 import 'package:makki_fila/src/data/local_store.dart';
 import 'package:makki_fila/src/screens/list_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Publicación 2 (re-revisión de la v1.0.39): el ticket suelto con QR rotativo que vuelve como
-/// ValeCobrado / ValeYaUsado (N1), dos sincronizar a la vez (N2), ver todos los rechazos (N3), el
+/// Publicación 2 (re-revisión de la v1.0.39): ValeCobrado aceptado y ValeYaUsado rechazo (N1), dos
+/// sincronizar a la vez (N2), ver todos los rechazos (N3), el
 /// orden de guardado (N6), sin token en disco (N7) y la copia corregida con señal (F4).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -91,24 +89,10 @@ void main() {
 
   tearDown(() => servidor.close(force: true));
 
-  Future<Object?> cortar(HttpRequest req) async {
-    final s = await req.response.detachSocket();
-    s.destroy();
-    return _cortar;
-  }
-
-  /// Un puerto donde nadie escucha: la conexión se rechaza, la petición nunca sale del equipo.
-  Future<String> sinNadie() async {
-    final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final port = s.port;
-    await s.close();
-    return 'http://127.0.0.1:$port';
-  }
-
   void equipo(List<Map<String, dynamic>> tickets,
-      {List<Map<String, dynamic>> cola = const [], List<Map<String, dynamic>>? rechazos, String? url}) {
+      {List<Map<String, dynamic>> cola = const [], List<Map<String, dynamic>>? rechazos}) {
     SharedPreferences.setMockInitialValues({
-      'baseUrl': url ?? 'http://127.0.0.1:${servidor.port}',
+      'baseUrl': 'http://127.0.0.1:${servidor.port}',
       'deviceToken': 'mk_de_prueba',
       'operador': 'Raquel',
       'modoMeson': 'fila',
@@ -118,9 +102,8 @@ void main() {
     });
   }
 
-  Map<String, dynamic> marca(String ticket, {DateTime? cuando, bool salio = false}) => {
+  Map<String, dynamic> marca(String ticket, {DateTime? cuando}) => {
         'ticket': ticket, 'operator': 'Raquel', 'atUtc': (cuando ?? marcadoA).toIso8601String(),
-        if (salio) 'puedeHaberLlegado': true,
       };
 
   Ticket ticketDe(AppState e, String id) => e.dia!.tickets.firstWhere((t) => t.id == id);
@@ -160,108 +143,22 @@ void main() {
       e.dispose();
     });
 
-    test('ValeYaUsado de una marca que nunca había salido: es un rechazo real (doble cobro)', () async {
+    test('ValeYaUsado sigue siendo un rechazo, como en la v1.0.39', () async {
       hoy = diaJson([]);
-      // Arranca sin servidor (conexión rechazada): la marca no salió, sigue sin la señal de «puede haber llegado».
-      equipo([], cola: [marca(vale)], url: await sinNadie());
-      final e = AppState(LocalStore());
-      await e.iniciar();
-      await e.sincronizar();
-      expect(e.pendientes, 1);
-      expect(e.cola.single.puedeHaberLlegado, isFalse, reason: 'conexión rechazada: no salió del equipo');
-
-      e.baseUrl = 'http://127.0.0.1:${servidor.port}';
+      equipo([], cola: [marca(vale)]);
+      final e = await arrancar();
       alSincronizar = (_, __) => {
             'applied': 1,
             'results': [{'ticket': vale, 'status': 'ValeYaUsado', 'persona': 'Valeria Soto', 'opcion': null}],
           };
       final r = await e.sincronizar(refrescarDespues: false);
       expect(r.rechazadas, 1);
+      expect(e.pendientes, 0);
       final x = e.rechazos.single;
-      expect(x.porConfirmar, isFalse);
       expect(x.motivo, 'Ese vale ya se había usado');
       expect(x.persona, 'Valeria Soto');
-      e.dispose();
-    });
-
-    test('ValeYaUsado del reenvío tras una respuesta perdida: se muestra «por confirmar», no como rechazo seco',
-        () async {
-      hoy = diaJson([]);
-      equipo([], cola: [marca(vale)]);
-      final e = await arrancar();
-      // arrancar() ya mandó una vez y el servidor contestó 500: puede haber cobrado.
-      expect(e.cola.single.puedeHaberLlegado, isTrue);
-
-      // Otra vez: el servidor cobra y la respuesta se pierde (conexión cortada).
-      alSincronizar = (req, _) => cortar(req);
-      await e.sincronizar();
-      expect(e.pendientes, 1);
-      expect(e.cola.single.puedeHaberLlegado, isTrue);
-      e.dispose();
-
-      // La señal sobrevive a cerrar la app, y no viaja al servidor.
-      alSincronizar = (_, __) => {
-            'applied': 1,
-            'results': [{'ticket': vale, 'status': 'ValeYaUsado', 'persona': 'Valeria Soto', 'opcion': null}],
-          };
-      final otra = AppState(LocalStore());
-      await otra.iniciar();
-      expect(cuerposSync.last.single.keys, unorderedEquals(['ticket', 'operator', 'atUtc']));
-      expect(otra.pendientes, 0);
-      final x = otra.rechazos.single;
-      expect(x.porConfirmar, isTrue);
-      expect(x.motivo, motivoValeQuizasYaCobrado);
       expect(x.cuandoUtc, marcadoA);
-      otra.dispose();
-    });
-
-    test('«por confirmar» con reserva en la copia: no se devuelve a pendiente', () async {
-      // Una reserva servida sin señal cuyo QR ya salió una vez (con el código de la reserva, para la prueba).
-      hoy = diaJson([reserva('a1', 'Ana Pérez', estado: 'servido')]);
-      equipo([reserva('a1', 'Ana Pérez', estado: 'servido')], cola: [marca('tok-a1', salio: true)]);
-      final e = await arrancar();
-      alSincronizar = (_, __) => {
-            'applied': 1,
-            'results': [{'ticket': 'tok-a1', 'status': 'ValeYaUsado', 'persona': 'Ana Pérez', 'opcion': null}],
-          };
-      await e.sincronizar(refrescarDespues: false);
-      expect(e.rechazos.single.porConfirmar, isTrue);
-      expect(ticketDe(e, 'a1').estado, EstadoTicket.servido);
       e.dispose();
-    });
-
-    test('lo encolado tras un /consume sin respuesta queda como «puede haber llegado»; con conexión rechazada, no',
-        () async {
-      final tickets = [reserva('a1', 'Ana Pérez'), reserva('b2', 'Bruno Díaz'), reserva('c3', 'Carla Soto')];
-      hoy = diaJson(tickets);
-      equipo(tickets);
-      final e = AppState(LocalStore());
-      await e.iniciar();
-
-      alConsumir = (req, _) => cortar(req);
-      expect((await e.marcar('tok-a1')).resultado, ResultadoMarca.ok);
-      alConsumir = (_, __) => 502;
-      expect((await e.marcar('tok-b2')).resultado, ResultadoMarca.ok);
-      final url = e.baseUrl!;
-      e.baseUrl = await sinNadie();
-      expect((await e.marcar('tok-c3')).resultado, ResultadoMarca.ok);
-      e.baseUrl = url;
-
-      expect([for (final m in e.cola) m.puedeHaberLlegado], [true, true, false]);
-      e.dispose();
-    });
-
-    test('qué cuenta como «puede haber llegado»', () {
-      expect(puedeHaberLlegado(const ErrorDelServidor('x', 500)), isTrue);
-      expect(puedeHaberLlegado(const ErrorDelServidor('x', 502)), isTrue);
-      expect(puedeHaberLlegado(const ErrorDelServidor('x', 401)), isFalse);
-      expect(puedeHaberLlegado(TimeoutException('lento')), isTrue);
-      expect(puedeHaberLlegado(const SocketException('Failed host lookup: app.makki.cl')), isFalse);
-      expect(puedeHaberLlegado(const SocketException('Connection refused')), isFalse);
-      expect(puedeHaberLlegado(http.ClientException('Connection closed before full header was received')), isTrue);
-      expect(puedeHaberLlegado(StateError('otra cosa')), isTrue);
-      // El texto de error que ve el mesón no cambia.
-      expect(const ErrorDelServidor('Error del servidor', 503).toString(), 'Exception: Error del servidor (503).');
     });
   });
 
@@ -459,21 +356,19 @@ void main() {
       await tester.binding.setSurfaceSize(null);
     });
 
-    testWidgets('con 6 o menos no hay «Ver todos»; uno «por confirmar» cambia el título', (tester) async {
+    testWidgets('con 6 o menos no hay «Ver todos»', (tester) async {
       hoy = diaJson([]);
       equipo([], rechazos: [
-        {'persona': 'Valeria Soto', 'motivo': motivoValeQuizasYaCobrado, 'porConfirmar': true,
-          'atUtc': marcadoA.toIso8601String()},
+        {'persona': 'Valeria Soto', 'motivo': 'Ese vale ya se había usado', 'atUtc': marcadoA.toIso8601String()},
       ]);
       final estado = AppState(LocalStore());
       await tester.runAsync(estado.iniciar);
       await tester.binding.setSurfaceSize(const Size(1100, 900));
       await tester.pumpWidget(MaterialApp(home: ListScreen(estado: estado)));
       await tester.pump();
+      expect(find.byKey(const ValueKey('aviso.rechazos')), findsOneWidget);
       expect(find.byKey(const ValueKey('aviso.rechazos.ver-todos')), findsNothing);
-      expect(find.textContaining('para revisar en el panel'), findsOneWidget);
-      expect(find.textContaining('No quedó registrada'), findsNothing);
-      expect(find.textContaining('puede ser esta misma marca'), findsOneWidget);
+      expect(find.textContaining('No quedó registrada como servida'), findsOneWidget);
       estado.dispose();
       await tester.binding.setSurfaceSize(null);
     });
