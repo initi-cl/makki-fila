@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -88,7 +90,7 @@ class ApiClient {
         )
         .timeout(_tiempoLimite);
 
-    if (r.statusCode != 200) throw Exception('Error del servidor (${r.statusCode}).');
+    if (r.statusCode != 200) throw ErrorDelServidor('Error del servidor', r.statusCode);
 
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
     final t = j['ticket'] is Map<String, dynamic> ? Ticket.desdeJson(j['ticket'] as Map<String, dynamic>) : null;
@@ -225,7 +227,7 @@ class ApiClient {
         )
         .timeout(const Duration(seconds: 30));
 
-    if (r.statusCode != 200) throw Exception('No se pudo sincronizar (${r.statusCode}).');
+    if (r.statusCode != 200) throw ErrorDelServidor('No se pudo sincronizar', r.statusCode);
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
 
     // Cada marca trae su resultado con nombre y opción: con eso la tablet dice A QUIÉN no se le
@@ -257,4 +259,40 @@ class ApiClient {
         'QrFijoNoAdmitido' => ResultadoMarca.qrFijoNoAdmitido,
         _ => ResultadoMarca.noExiste,
       };
+}
+
+/// El servidor contestó, pero no con un 200. Se dice el código porque no es lo mismo un 4xx —el
+/// servidor no hizo nada— que un 5xx, que puede llegar después de que ya hizo parte del trabajo.
+class ErrorDelServidor implements Exception {
+  const ErrorDelServidor(this.texto, this.status);
+
+  final String texto;
+  final int status;
+
+  @override
+  String toString() => 'Exception: $texto ($status).';
+}
+
+/// Si una petición que falló puede haber llegado igual al servidor (y haberse aplicado).
+///
+/// Solo se descarta cuando es seguro que no salió del equipo: no había red, no se encontró el
+/// servidor o rechazó la conexión, o contestó un 4xx. Un tiempo agotado, una conexión cortada a
+/// medias o un 5xx pueden llegar DESPUÉS de que el servidor guardó la marca: ahí no se sabe. Lo que
+/// no se reconoce también cuenta como «puede haber llegado», que es lo prudente (ver
+/// `MarcaPendiente.puedeHaberLlegado`).
+bool puedeHaberLlegado(Object e) {
+  if (e is ErrorDelServidor) return e.status >= 500;
+  if (e is TimeoutException) return true;
+  if (e is SocketException || e is http.ClientException) {
+    final texto = e.toString().toLowerCase();
+    const sinSalir = [
+      'failed host lookup',
+      'network is unreachable',
+      'no route to host',
+      'connection refused',
+      'no address associated',
+    ];
+    return !sinSalir.any(texto.contains);
+  }
+  return true;
 }

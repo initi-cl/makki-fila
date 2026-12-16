@@ -425,22 +425,50 @@ class DiaDeTrabajo {
 
 /// Marca hecha en el mesón que todavía no llega al servidor.
 class MarcaPendiente {
-  const MarcaPendiente({required this.ticket, required this.operador, required this.cuandoUtc});
+  const MarcaPendiente({
+    required this.ticket,
+    required this.operador,
+    required this.cuandoUtc,
+    this.puedeHaberLlegado = false,
+  });
 
   final String ticket;
   final String operador;
   final DateTime cuandoUtc;
 
+  /// Esta marca (o el /consume con señal que falló justo antes de encolarla) ya salió hacia el
+  /// servidor una vez y no se supo la respuesta: un tiempo agotado, una conexión cortada a medias,
+  /// un 5xx o la app cerrada mientras esperaba. Puede que el servidor la haya guardado.
+  ///
+  /// Importa para el ticket suelto con QR rotativo: si el servidor ya lo cobró con ESTA marca, al
+  /// reenviarla contesta «ValeYaUsado», igual que si lo hubiera cobrado otro equipo, y la respuesta
+  /// no trae con qué distinguirlo (ver [ResultadoDeSincronia.valeYaUsado]).
+  ///
+  /// Solo vive en el equipo: no viaja en el /sync.
+  final bool puedeHaberLlegado;
+
+  MarcaPendiente comoEnviada() => puedeHaberLlegado
+      ? this
+      : MarcaPendiente(ticket: ticket, operador: operador, cuandoUtc: cuandoUtc, puedeHaberLlegado: true);
+
+  /// Lo que viaja al servidor en el /sync: el mismo contrato de siempre.
   Map<String, dynamic> aJson() => {
         'ticket': ticket,
         'operator': operador,
         'atUtc': cuandoUtc.toIso8601String(),
       };
 
+  /// Lo que se guarda en el equipo: lo de [aJson] más lo que solo le sirve a la tablet.
+  Map<String, dynamic> aJsonGuardado() => {
+        ...aJson(),
+        if (puedeHaberLlegado) 'puedeHaberLlegado': true,
+      };
+
   factory MarcaPendiente.desdeJson(Map<String, dynamic> j) => MarcaPendiente(
         ticket: j['ticket'] as String,
         operador: j['operator'] as String? ?? '',
         cuandoUtc: DateTime.parse(j['atUtc'] as String).toUtc(),
+        puedeHaberLlegado: j['puedeHaberLlegado'] == true,
       );
 }
 
@@ -458,8 +486,15 @@ class ResultadoDeSincronia {
   final String? opcion;
 
   /// Entró, o ya estaba servida (otra tablet se adelantó): en ambos casos la persona quedó
-  /// registrada como servida.
-  bool get aceptada => estado == 'Ok' || estado == 'AlreadyConsumed';
+  /// registrada como servida. «ValeCobrado» es el Ok de un ticket suelto (sin reserva) que se
+  /// cobró en la fila: con el QR rotativo sin señal es la respuesta normal, no un rechazo.
+  bool get aceptada => estado == 'Ok' || estado == 'AlreadyConsumed' || estado == 'ValeCobrado';
+
+  /// El ticket suelto ya figuraba cobrado. Puede ser un rechazo de verdad (lo cobró otro equipo o
+  /// la caja antes: doble cobro) o esta misma marca reenviada después de un intento sin respuesta.
+  /// El servidor no manda la hora del cobro, así que eso lo decide quien sincroniza con
+  /// [MarcaPendiente.puedeHaberLlegado].
+  bool get valeYaUsado => estado == 'ValeYaUsado';
 
   factory ResultadoDeSincronia.desdeJson(Map<String, dynamic> j) => ResultadoDeSincronia(
         ticket: j['ticket'] is String ? j['ticket'] as String : '',
@@ -471,16 +506,18 @@ class ResultadoDeSincronia {
 
 /// Una marca hecha sin señal que el servidor no aceptó al sincronizar. Se guarda en el equipo y
 /// se muestra hasta que alguien la lee y la cierra: esa persona comió y no quedó registrada.
+///
+/// No guarda la lectura (token o QR) de la marca: en pantalla no se usa y en el disco de la tablet
+/// no hace falta. Basta el nombre, la opción, el motivo y la hora.
 class MarcaRechazada {
   const MarcaRechazada({
-    required this.ticket,
     required this.persona,
     required this.motivo,
     this.opcion,
     this.cuandoUtc,
+    this.porConfirmar = false,
   });
 
-  final String ticket;
   final String persona;
   final String? opcion;
 
@@ -490,22 +527,39 @@ class MarcaRechazada {
   /// Cuándo se marcó en la tablet.
   final DateTime? cuandoUtc;
 
+  /// No es seguro que sea un rechazo: el ticket ya figuraba cobrado y puede haber sido esta misma
+  /// marca, que se mandó antes sin respuesta. Se muestra igual —esconderlo taparía un doble cobro
+  /// de verdad— pero se dice que hay que confirmarlo en el panel.
+  final bool porConfirmar;
+
+  /// La misma marca rechazada dos veces (la app se cerró entre guardar el aviso y sacar la marca de
+  /// la cola, y se reenvió) no se repite en el aviso.
+  bool mismaQue(MarcaRechazada otra) =>
+      cuandoUtc != null && cuandoUtc == otra.cuandoUtc && persona == otra.persona;
+
   Map<String, dynamic> aJson() => {
-        'ticket': ticket,
         'persona': persona,
         'opcion': opcion,
         'motivo': motivo,
         'atUtc': cuandoUtc?.toIso8601String(),
+        if (porConfirmar) 'porConfirmar': true,
       };
 
+  /// Tolera lo guardado por la versión anterior (que traía además `ticket`, que acá se ignora).
   factory MarcaRechazada.desdeJson(Map<String, dynamic> j) => MarcaRechazada(
-        ticket: j['ticket'] as String? ?? '',
         persona: j['persona'] as String? ?? '',
         opcion: j['opcion'] as String?,
         motivo: j['motivo'] as String? ?? '',
         cuandoUtc: DateTime.tryParse(j['atUtc'] as String? ?? '')?.toUtc(),
+        porConfirmar: j['porConfirmar'] == true,
       );
 }
+
+/// Motivo de un ticket suelto que ya figuraba cobrado cuando la marca pudo haber sido esta misma
+/// (ver [MarcaRechazada.porConfirmar]).
+const motivoValeQuizasYaCobrado =
+    'Ya figuraba cobrado: puede ser esta misma marca, que se envió antes sin respuesta. '
+    'Confírmalo en el panel';
 
 /// Por qué no se aceptó una marca, en una frase para el mesón.
 String motivoDeRechazo(ResultadoMarca r) => switch (r) {
