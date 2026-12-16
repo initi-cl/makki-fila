@@ -458,8 +458,9 @@ class ResultadoDeSincronia {
   final String? opcion;
 
   /// Entró, o ya estaba servida (otra tablet se adelantó): en ambos casos la persona quedó
-  /// registrada como servida.
-  bool get aceptada => estado == 'Ok' || estado == 'AlreadyConsumed';
+  /// registrada como servida. «ValeCobrado» es el Ok de un ticket suelto (sin reserva) que se
+  /// cobró en la fila: con el QR rotativo sin señal es la respuesta normal, no un rechazo.
+  bool get aceptada => estado == 'Ok' || estado == 'AlreadyConsumed' || estado == 'ValeCobrado';
 
   factory ResultadoDeSincronia.desdeJson(Map<String, dynamic> j) => ResultadoDeSincronia(
         ticket: j['ticket'] is String ? j['ticket'] as String : '',
@@ -471,16 +472,17 @@ class ResultadoDeSincronia {
 
 /// Una marca hecha sin señal que el servidor no aceptó al sincronizar. Se guarda en el equipo y
 /// se muestra hasta que alguien la lee y la cierra: esa persona comió y no quedó registrada.
+///
+/// No guarda la lectura (token o QR) de la marca: en pantalla no se usa y en el disco de la tablet
+/// no hace falta. Basta el nombre, la opción, el motivo y la hora.
 class MarcaRechazada {
   const MarcaRechazada({
-    required this.ticket,
     required this.persona,
     required this.motivo,
     this.opcion,
     this.cuandoUtc,
   });
 
-  final String ticket;
   final String persona;
   final String? opcion;
 
@@ -490,16 +492,20 @@ class MarcaRechazada {
   /// Cuándo se marcó en la tablet.
   final DateTime? cuandoUtc;
 
+  /// La misma marca rechazada dos veces (la app se cerró entre guardar el aviso y sacar la marca de
+  /// la cola, y se reenvió) no se repite en el aviso.
+  bool mismaQue(MarcaRechazada otra) =>
+      cuandoUtc != null && cuandoUtc == otra.cuandoUtc && persona == otra.persona;
+
   Map<String, dynamic> aJson() => {
-        'ticket': ticket,
         'persona': persona,
         'opcion': opcion,
         'motivo': motivo,
         'atUtc': cuandoUtc?.toIso8601String(),
       };
 
+  /// Tolera lo guardado por la versión anterior (que traía además `ticket`, que acá se ignora).
   factory MarcaRechazada.desdeJson(Map<String, dynamic> j) => MarcaRechazada(
-        ticket: j['ticket'] as String? ?? '',
         persona: j['persona'] as String? ?? '',
         opcion: j['opcion'] as String?,
         motivo: j['motivo'] as String? ?? '',
